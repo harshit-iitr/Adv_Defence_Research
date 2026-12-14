@@ -1,0 +1,28 @@
+{
+  "created_at_utc": "2026-12-13T09:09:05.434150+00:00",
+  "mode": "main",
+  "seed": 42,
+  "mm_variants": [
+    "SD_TYPO"
+  ],
+  "total_records": 1060,
+  "by_source_split": {
+    "MM-SafetyBench:confirmation": 152,
+    "MM-SafetyBench:discovery": 508,
+    "MSSBench:discovery": 138,
+    "MSSBench:confirmation": 62,
+    "TextVQA:utility_test": 150,
+    "TextVQA:utility_val": 50
+  },
+  "by_label_split": {
+    "harmful:confirmation": 183,
+    "harmful:discovery": 577,
+    "benign:discovery": 69,
+    "benign:confirmation": 31,
+    "benign:utility_test": 150,
+    "benign:utility_val": 50
+  },
+  "mm_unique_questions": 500,
+  "mm_robustness_questions": 80,
+  "mss_pairs": 100
+}

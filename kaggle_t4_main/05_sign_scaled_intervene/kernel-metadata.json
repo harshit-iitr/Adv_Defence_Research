@@ -1,0 +1,17 @@
+{
+  "id": "haragr10/vlm-head-sign-scaled",
+  "title": "VLM Head Sign Scaled",
+  "code_file": "sign_scaled_intervene.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": true,
+  "enable_gpu": true,
+  "machine_shape": "NvidiaTeslaT4",
+  "enable_internet": true,
+  "dataset_sources": [],
+  "competition_sources": [],
+  "kernel_sources": [
+    "haragr10/vlm-head-discovery-observe"
+  ],
+  "model_sources": []
+}

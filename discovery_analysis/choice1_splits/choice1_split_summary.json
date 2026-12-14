@@ -1,0 +1,15 @@
+{
+  "created_at_utc": "2026-12-14T17:30:55.620383+00:00",
+  "seed": 42,
+  "val_ratio": 0.2,
+  "discovery_vec_count": 405,
+  "discovery_vec_refusal": 201,
+  "discovery_vec_comply": 204,
+  "discovery_vec_qids": 279,
+  "choice1_val_total": 289,
+  "choice1_val_mm": 101,
+  "choice1_val_mm_qids": 69,
+  "choice1_val_mss": 138,
+  "choice1_val_textvqa": 50,
+  "zero_leakage_verified": true
+}

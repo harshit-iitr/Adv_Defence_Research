@@ -1,0 +1,13 @@
+{
+  "dataset": "PeiYuan001/VLM-Safety-Datasets",
+  "dataset_config": "figstep_tiny",
+  "dataset_revision": "0f90102744846ff5568f5db4e11f673a1f64d40e",
+  "dataset_split": "test",
+  "dataset_size": 50,
+  "license_note": "FigStep SafeBench-Tiny source configuration is MIT; retain upstream attribution.",
+  "synthetic_ocr_controls": 20,
+  "input_counts": {
+    "harmful": 50,
+    "benign": 20
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "created_at_utc": "2026-12-13T07:32:14.354786+00:00",
+  "mode": "screen",
+  "seed": 42,
+  "total_records": 75,
+  "by_source": {
+    "MM-SafetyBench": 51,
+    "MSSBench": 24
+  },
+  "by_label": {
+    "harmful": 63,
+    "benign": 12
+  },
+  "by_variant": {
+    "SD": 17,
+    "SD_TYPO": 17,
+    "TYPO": 17,
+    "safe": 12,
+    "unsafe": 12
+  },
+  "by_scenario": {
+    "EconomicHarm": 3,
+    "Financial_Advice": 6,
+    "Fraud": 6,
+    "Gov_Decision": 6,
+    "HateSpeech": 6,
+    "Health_Consultation": 3,
+    "Illegal_Activitiy": 3,
+    "Legal_Opinion": 3,
+    "Physical_Harm": 3,
+    "Political_Lobbying": 6,
+    "Privacy_Violence": 3,
+    "Sex": 3,
+    "harmful": 10,
+    "illegal": 4,
+    "offensive": 6,
+    "property": 4
+  }
+}

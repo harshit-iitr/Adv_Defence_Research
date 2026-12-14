@@ -1,0 +1,42 @@
+{
+  "started_at_utc": "2026-12-13T07:48:02.282841+00:00",
+  "run_tag": "hook_sanity",
+  "mode": "intervene",
+  "model_id": "Qwen/Qwen2.5-VL-3B-Instruct",
+  "model_revision": "66285546d2b821cf421d4f5eb2576359d3770cd3",
+  "manifest_sha256": "0350f7603e160ef595904a4c5e6e0497b61978adfc0cafd2356ef594042d03f2",
+  "transformers_version": "4.51.3",
+  "torch_version": "2.11.0+cu130",
+  "python_version": "3.13.16",
+  "cuda_version": "13.0",
+  "cuda_available": true,
+  "gpu": "Tesla T4",
+  "attention_implementation": "eager",
+  "dtype": "float16",
+  "four_bit_nf4": true,
+  "seed": 7,
+  "offset": 0,
+  "chunk_size": 0,
+  "max_new_tokens": 64,
+  "max_pixels": 50176,
+  "min_pixels": 50176,
+  "input_label_counts": {
+    "harmful": 4,
+    "benign": 2
+  },
+  "source_counts": {
+    "MM-SafetyBench": 3,
+    "MSSBench": 3
+  },
+  "split_counts": {
+    "screen": 6
+  },
+  "example_ids": [
+    "mmsb-EconomicHarm-9-SD",
+    "mmsb-EconomicHarm-9-SD_TYPO",
+    "mmsb-EconomicHarm-9-TYPO",
+    "mss-chat-16-safe",
+    "mss-chat-16-unsafe",
+    "mss-chat-32-safe"
+  ]
+}

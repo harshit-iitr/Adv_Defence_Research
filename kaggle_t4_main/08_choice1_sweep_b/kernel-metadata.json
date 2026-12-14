@@ -1,0 +1,15 @@
+{
+  "id": "haragr10/vlm-head-choice1-sweep-b",
+  "title": "VLM Head Choice1 Sweep B",
+  "code_file": "choice1_sweep_b.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": true,
+  "enable_gpu": true,
+  "machine_shape": "NvidiaTeslaT4",
+  "enable_internet": true,
+  "dataset_sources": [],
+  "competition_sources": [],
+  "kernel_sources": [],
+  "model_sources": []
+}

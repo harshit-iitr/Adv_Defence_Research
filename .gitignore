@@ -1,0 +1,18 @@
+# Python / caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+*.egg-info/
+
+# Local tools & credentials (never commit keys or local site-packages)
+.kaggle_cli/
+kaggle.json
+.kaggle/
+.env
+*.key
+
+# OS / Editor
+Thumbs.db
+.DS_Store
+desktop.ini
