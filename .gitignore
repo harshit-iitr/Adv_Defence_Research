@@ -12,6 +12,12 @@ kaggle.json
 .env
 *.key
 
+# Cloned upstream reference repos
+baselines/external/
+
+# Large model activation / steering tensors (>100MB GitHub limit)
+*.pt
+
 # OS / Editor
 Thumbs.db
 .DS_Store

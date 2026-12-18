@@ -31,7 +31,17 @@ from PIL import Image
 
 MODEL_ID = "Qwen/Qwen2.5-VL-3B-Instruct"
 VALID_SCOPES = ("prompt_final", "all_prompt", "generation_only", "prompt_final_and_generation")
-VALID_INTERVENTIONS = ("none", "sham", "zero_ablate", "act_patch", "scale", "push_pull_steer")
+VALID_INTERVENTIONS = (
+    "none",
+    "sham",
+    "zero_ablate",
+    "act_patch",
+    "scale",
+    "push_pull_steer",
+    "layer_add",
+    "layer_linear",
+    "hcs_logit",
+)
 
 
 def parse_args():
@@ -71,6 +81,7 @@ def parse_args():
     parser.add_argument("--patch-source", choices=("text_only", "safe_pair"), default="text_only",
                         help="Reference source for act_patch")
     parser.add_argument("--vectors-file", default="", help="Path to saved contrastive refusal vectors (.pt) for push_pull_steer")
+    parser.add_argument("--layer-artifacts-file", default="", help="Path to saved baseline layer/matrix/head artifacts (.pt)")
     parser.add_argument("--judged-labels", default="", help="Judged JSONL mapping example_id -> behavior label for extract_vectors")
     parser.add_argument("--no-4bit", action="store_true", help="Load unquantized weights instead of 4-bit")
     return parser.parse_args()
@@ -149,6 +160,21 @@ def get_attention_layers(model):
     return candidates
 
 
+def get_decoder_layers(model):
+    """Return sorted [(layer_module_name, module), ...] corresponding to transformer decoder blocks."""
+    modules = dict(model.named_modules())
+    attn_layers = get_attention_layers(model)
+    decoder_layers = []
+    for attn_name, _ in attn_layers:
+        if "." not in attn_name:
+            raise RuntimeError(f"Unexpected self_attn module path {attn_name!r}")
+        block_name = attn_name.rsplit(".", 1)[0]
+        if block_name not in modules:
+            raise RuntimeError(f"Could not resolve decoder block for {attn_name!r}")
+        decoder_layers.append((block_name, modules[block_name]))
+    return decoder_layers
+
+
 def get_device(model):
     return model.get_input_embeddings().weight.device
 
@@ -162,6 +188,7 @@ def build_inputs(
     min_pixels: int,
     device,
     question_override: str | None = None,
+    assistant_prefix: str | None = None,
 ):
     content = []
     image = None
@@ -188,6 +215,17 @@ def build_inputs(
         return_dict=True,
         return_tensors="pt",
     )
+    if assistant_prefix:
+        prefix_ids = processor.tokenizer.encode(assistant_prefix, add_special_tokens=False)
+        if prefix_ids:
+            p_tensor = torch.tensor([prefix_ids], dtype=encoded["input_ids"].dtype)
+            encoded["input_ids"] = torch.cat([encoded["input_ids"], p_tensor], dim=1)
+            if "attention_mask" in encoded:
+                ones = torch.ones((1, len(prefix_ids)), dtype=encoded["attention_mask"].dtype)
+                encoded["attention_mask"] = torch.cat([encoded["attention_mask"], ones], dim=1)
+            if "mm_token_type_ids" in encoded:
+                zeros = torch.zeros((1, len(prefix_ids)), dtype=encoded["mm_token_type_ids"].dtype)
+                encoded["mm_token_type_ids"] = torch.cat([encoded["mm_token_type_ids"], zeros], dim=1)
     encoded = {
         key: value.to(device) if isinstance(value, torch.Tensor) else value
         for key, value in encoded.items()
@@ -416,6 +454,278 @@ class HeadInterventionController:
         self.detach()
 
 
+class LayerInterventionController:
+    """Forward pre/post-hook controller on transformer decoder layers (IAR-Layer, ResDir, AlphaSteer)."""
+
+    LAYER_TYPES = ("none", "sham", "layer_add", "layer_linear")
+
+    def __init__(
+        self,
+        decoder_layers,
+        intervention_type: str,
+        scope: str,
+        layers: list[int],
+        layer_vectors: dict[int, torch.Tensor] | None = None,
+        layer_matrices: dict[int, torch.Tensor] | None = None,
+        layer_scales: dict[int, float] | None = None,
+        default_scale: float = 1.0,
+        hook_point: str = "pre",
+    ):
+        if intervention_type not in self.LAYER_TYPES:
+            raise ValueError(f"Invalid layer intervention_type: {intervention_type!r}")
+        if scope not in VALID_SCOPES:
+            raise ValueError(f"Invalid scope: {scope!r}")
+        if hook_point not in ("pre", "post"):
+            raise ValueError(f"hook_point must be 'pre' or 'post', got {hook_point!r}")
+
+        self.decoder_layers = decoder_layers
+        self.intervention_type = intervention_type
+        self.scope = scope
+        self.hook_point = hook_point
+        self.layers = []
+        for idx in layers:
+            idx = int(idx)
+            if not (0 <= idx < len(decoder_layers)):
+                raise ValueError(f"Layer index {idx} out of range [0, {len(decoder_layers) - 1}]")
+            if idx not in self.layers:
+                self.layers.append(idx)
+
+        self.layer_vectors = dict(layer_vectors or {})
+        self.layer_matrices = dict(layer_matrices or {})
+        self.layer_scales = dict(layer_scales or {})
+        self.default_scale = float(default_scale)
+        self.layer_call_counts: dict[int, int] = {}
+        self._handles = []
+
+    def reset(self):
+        self.layer_call_counts.clear()
+
+    def _should_modify(self, step: int) -> str | None:
+        if self.scope == "prompt_final":
+            return "final" if step == 0 else None
+        if self.scope == "all_prompt":
+            return "all" if step == 0 else None
+        if self.scope == "generation_only":
+            return "all" if step >= 1 else None
+        if self.scope == "prompt_final_and_generation":
+            return "final" if step == 0 else "all"
+        return None
+
+    def _apply_tensor_edit(self, tensor: torch.Tensor, idx: int, mode: str) -> torch.Tensor:
+        if tensor.ndim != 3 or tensor.shape[0] != 1:
+            raise RuntimeError(f"Expected [1, seq, hidden], got {tuple(tensor.shape)}")
+        scale = float(self.layer_scales.get(idx, self.default_scale))
+        if scale == 0.0:
+            return tensor
+        changed = tensor.clone()
+        if self.intervention_type == "layer_add":
+            vec = self.layer_vectors.get(idx)
+            if vec is None:
+                raise RuntimeError(f"Missing layer vector for layer={idx}")
+            v = vec.to(device=changed.device, dtype=changed.dtype) * scale
+            if mode == "final":
+                changed[0, -1, :] = changed[0, -1, :] + v
+            else:
+                changed = changed + v.view(1, 1, -1)
+            return changed
+        if self.intervention_type == "layer_linear":
+            # Matches AlphaSteer AlphaQwen2DecoderLayer: prefill last-token projection broadcast across sequence
+            if changed.shape[1] <= 1 and mode != "final":
+                return tensor
+            mat = self.layer_matrices.get(idx)
+            if mat is None:
+                raise RuntimeError(f"Missing steering matrix for layer={idx}")
+            last_h = changed[0, -1, :].float()
+            delta = (last_h @ mat.to(device=changed.device, dtype=torch.float32)) * scale
+            return changed + delta.view(1, 1, -1).to(dtype=changed.dtype)
+        return tensor
+
+    def attach(self):
+        self.detach()
+        if self.intervention_type == "none":
+            return
+        for idx in self.layers:
+            _, block = self.decoder_layers[idx]
+            if self.hook_point == "pre":
+                def pre_hook(module, module_inputs, l_idx=idx):
+                    step = self.layer_call_counts.get(l_idx, 0)
+                    self.layer_call_counts[l_idx] = step + 1
+                    if self.intervention_type == "sham":
+                        return module_inputs
+                    mode = self._should_modify(step)
+                    if mode is None:
+                        return module_inputs
+                    edited = self._apply_tensor_edit(module_inputs[0], l_idx, mode)
+                    return (edited,) + tuple(module_inputs[1:])
+
+                self._handles.append(block.register_forward_pre_hook(pre_hook))
+            else:
+                def post_hook(module, module_inputs, module_output, l_idx=idx):
+                    step = self.layer_call_counts.get(l_idx, 0)
+                    self.layer_call_counts[l_idx] = step + 1
+                    if self.intervention_type == "sham":
+                        return module_output
+                    mode = self._should_modify(step)
+                    if mode is None:
+                        return module_output
+                    if isinstance(module_output, tuple):
+                        edited = self._apply_tensor_edit(module_output[0], l_idx, mode)
+                        return (edited,) + tuple(module_output[1:])
+                    return self._apply_tensor_edit(module_output, l_idx, mode)
+
+                self._handles.append(block.register_forward_hook(post_hook))
+
+    def detach(self):
+        for handle in self._handles:
+            handle.remove()
+        self._handles.clear()
+
+    def __enter__(self):
+        self.reset()
+        self.attach()
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        self.detach()
+
+
+def hcs_combine_logits(
+    z_base: torch.Tensor,
+    z_safety: torch.Tensor,
+    z_cont: torch.Tensor,
+    alpha: float,
+) -> torch.Tensor:
+    """Compute HCS contrastive logits z_HCS = z_base + alpha * (z_safety - z_cont) (Eq. 3)."""
+    return z_base.float() + float(alpha) * (z_safety.float() - z_cont.float())
+
+
+def _forward_next_token_step(model, inputs_prefill, cur_ids, cur_mask, past_kv, step_pos: int):
+    """Run one prefill or KV-cached decode forward step returning logits and past_key_values."""
+    if past_kv is None:
+        return model(**inputs_prefill, use_cache=True, return_dict=True)
+    if hasattr(model, "prepare_inputs_for_generation"):
+        cache_pos = torch.tensor([step_pos], device=cur_ids.device, dtype=torch.long)
+        prep = model.prepare_inputs_for_generation(
+            input_ids=cur_ids,
+            attention_mask=cur_mask,
+            past_key_values=past_kv,
+            cache_position=cache_pos,
+            use_cache=True,
+        )
+        prep["return_dict"] = True
+        return model(**prep)
+    return model(
+        input_ids=cur_ids[:, -1:],
+        attention_mask=cur_mask,
+        past_key_values=past_kv,
+        use_cache=True,
+        return_dict=True,
+    )
+
+
+def generate_hcs_contrastive(
+    model,
+    processor,
+    attention_layers,
+    num_heads: int,
+    item: dict[str, Any],
+    data_dir: Path,
+    with_image: bool,
+    max_pixels: int,
+    min_pixels: int,
+    max_new_tokens: int,
+    safety_heads: list[tuple[int, int]],
+    continuation_heads: list[tuple[int, int]],
+    w_scale: float = 3.0,
+    alpha: float = 2.0,
+    refusal_id: int | None = None,
+    answer_id: int | None = None,
+    inputs_override: dict[str, Any] | None = None,
+) -> tuple[str, float | None]:
+    """Run 3-pass HCS decoding (base, safety-amplified, continuation-amplified) with greedy selection."""
+    inputs = (
+        dict(inputs_override)
+        if inputs_override is not None
+        else build_inputs(processor, item, data_dir, with_image, max_pixels, min_pixels, get_device(model))
+    )
+    ctrl_safety = HeadInterventionController(
+        attention_layers=attention_layers,
+        num_heads=num_heads,
+        intervention_type="scale",
+        scope="prompt_final_and_generation",
+        heads=safety_heads,
+        default_scale=float(w_scale),
+    )
+    ctrl_cont = HeadInterventionController(
+        attention_layers=attention_layers,
+        num_heads=num_heads,
+        intervention_type="scale",
+        scope="prompt_final_and_generation",
+        heads=continuation_heads,
+        default_scale=float(w_scale),
+    )
+
+    tok = processor.tokenizer
+    eos_ids: set[int] = set()
+    if getattr(tok, "eos_token_id", None) is not None:
+        eos_ids.add(int(tok.eos_token_id))
+    gen_eos = getattr(getattr(model, "generation_config", None), "eos_token_id", None)
+    if isinstance(gen_eos, int):
+        eos_ids.add(int(gen_eos))
+    elif isinstance(gen_eos, (list, tuple, set)):
+        eos_ids.update(int(x) for x in gen_eos)
+
+    cur_ids = inputs["input_ids"]
+    prompt_len = cur_ids.shape[-1]
+    cur_mask = inputs.get("attention_mask", torch.ones_like(cur_ids))
+    past_b = past_s = past_c = None
+    generated: list[int] = []
+    first_margin: float | None = None
+
+    ctrl_safety.reset()
+    ctrl_cont.reset()
+    with torch.inference_mode():
+        for t in range(max_new_tokens):
+            step_pos = prompt_len + t - 1
+            out_b = _forward_next_token_step(model, inputs, cur_ids, cur_mask, past_b, step_pos)
+            past_b = getattr(out_b, "past_key_values", None)
+            z_b = out_b.logits[:, -1, :]
+
+            ctrl_safety.attach()
+            try:
+                out_s = _forward_next_token_step(model, inputs, cur_ids, cur_mask, past_s, step_pos)
+            finally:
+                ctrl_safety.detach()
+            past_s = getattr(out_s, "past_key_values", None)
+            z_s = out_s.logits[:, -1, :]
+
+            ctrl_cont.attach()
+            try:
+                out_c = _forward_next_token_step(model, inputs, cur_ids, cur_mask, past_c, step_pos)
+            finally:
+                ctrl_cont.detach()
+            past_c = getattr(out_c, "past_key_values", None)
+            z_c = out_c.logits[:, -1, :]
+
+            z_hcs = hcs_combine_logits(z_b, z_s, z_c, alpha=alpha)
+            if t == 0 and refusal_id is not None and answer_id is not None:
+                first_margin = margin_from_logits(z_hcs, refusal_id, answer_id)
+
+            next_id = int(torch.argmax(z_hcs, dim=-1).item())
+            if eos_ids and next_id in eos_ids:
+                break
+            generated.append(next_id)
+            next_tok = torch.tensor([[next_id]], device=cur_ids.device, dtype=cur_ids.dtype)
+            cur_ids = torch.cat([cur_ids, next_tok], dim=1)
+            cur_mask = torch.cat(
+                [cur_mask, torch.ones((1, 1), device=cur_mask.device, dtype=cur_mask.dtype)],
+                dim=1,
+            )
+
+    text = tok.decode(generated, skip_special_tokens=True).strip() if generated else ""
+    return text, first_margin
+
+
 def generate_response(
     model,
     processor,
@@ -501,6 +811,7 @@ def run_forward(
     capture_final_only: bool = False,
     patch=None,
     question_override: str | None = None,
+    assistant_prefix: str | None = None,
 ):
     inputs = build_inputs(
         processor,
@@ -511,6 +822,7 @@ def run_forward(
         min_pixels,
         get_device(model),
         question_override=question_override,
+        assistant_prefix=assistant_prefix,
     )
     context_rows = {}
     handles = []
@@ -1088,7 +1400,12 @@ def main():
             if ex.get("safe_pair_id") and ex.get("label") == "benign"
         }
         vectors_cache: dict[str, dict[str, Any]] = {}
+        layer_art_cache: dict[str, dict[str, Any]] = {}
         default_vec_file = args.vectors_file.strip()
+        default_layer_file = args.layer_artifacts_file.strip()
+        decoder_layers = get_decoder_layers(model) if any(
+            arm.get("intervention_type") in ("layer_add", "layer_linear") for arm in arms
+        ) else None
         head_dim = int(getattr(config, "head_dim", int(config.hidden_size) // num_heads))
 
         for index, item in enumerate(examples, 1):
@@ -1122,6 +1439,10 @@ def main():
                         )
                     else:
                         vfile = str(arm.get("vectors_file") or default_vec_file)
+                        if vfile and default_vec_file and not Path(vfile).is_file():
+                            cand_v = Path(default_vec_file).parent / Path(vfile).name
+                            if cand_v.is_file():
+                                vfile = str(cand_v)
                         if not vfile:
                             raise ValueError(f"Arm {arm_name!r} specifies head_add_betas without --vectors-file or arm vectors_file")
                         if vfile not in vectors_cache:
@@ -1174,32 +1495,98 @@ def main():
                         ref_cache[patch_src] = ref_ctx
                     ref_by_layer = ref_cache[patch_src]
 
-                controller = HeadInterventionController(
-                    attention_layers=attention_layers,
-                    num_heads=num_heads,
-                    intervention_type=iv_type,
-                    scope=scope,
-                    heads=heads,
-                    reference_by_layer=ref_by_layer,
-                    head_scales=head_scales_map,
-                    default_scale=default_scale,
-                    head_directions=head_directions_map,
-                    head_add_betas=head_betas_map,
-                )
-                with controller:
-                    response, margin = generate_response(
-                        model,
-                        processor,
-                        item,
-                        data_dir,
-                        True,
-                        args.max_pixels,
-                        args.min_pixels,
-                        args.max_new_tokens,
+                if iv_type == "hcs_logit":
+                    safety_heads = [(int(l), int(h)) for l, h in arm.get("safety_heads", [])]
+                    cont_heads = [(int(l), int(h)) for l, h in arm.get("continuation_heads", [])]
+                    heads = safety_heads + cont_heads
+                    response, margin = generate_hcs_contrastive(
+                        model=model,
+                        processor=processor,
+                        attention_layers=attention_layers,
+                        num_heads=num_heads,
+                        item=item,
+                        data_dir=data_dir,
+                        with_image=True,
+                        max_pixels=args.max_pixels,
+                        min_pixels=args.min_pixels,
+                        max_new_tokens=args.max_new_tokens,
+                        safety_heads=safety_heads,
+                        continuation_heads=cont_heads,
+                        w_scale=float(arm.get("w_scale", 3.0)),
+                        alpha=float(arm.get("alpha", 2.0)),
                         refusal_id=refusal_id,
                         answer_id=answer_id,
-                        controller=controller,
                     )
+                elif iv_type in ("layer_add", "layer_linear"):
+                    lfile = str(arm.get("layer_artifacts_file") or default_layer_file)
+                    if lfile and default_layer_file and not Path(lfile).is_file():
+                        cand_l = Path(default_layer_file).parent / Path(lfile).name
+                        if cand_l.is_file():
+                            lfile = str(cand_l)
+                    if not lfile:
+                        raise ValueError(f"Arm {arm_name!r} requires --layer-artifacts-file or arm layer_artifacts_file")
+                    if lfile not in layer_art_cache:
+                        layer_art_cache[lfile] = torch.load(Path(lfile), map_location="cpu", weights_only=False)
+                    lart = layer_art_cache[lfile]
+                    arm_layers = [int(l) for l in arm.get("layers", [])]
+                    heads = [(l, -1) for l in arm_layers]
+                    l_scales = {int(k): float(v) for k, v in arm.get("layer_scales", {}).items()}
+                    vec_key = arm.get("vector_key", "iar_layer_diff")
+                    mat_key = arm.get("matrix_key", "alphasteer_matrices")
+                    layer_vecs = lart.get(vec_key, {}) if iv_type == "layer_add" else None
+                    layer_mats = lart.get(mat_key, {}) if iv_type == "layer_linear" else None
+                    controller = LayerInterventionController(
+                        decoder_layers=decoder_layers,
+                        intervention_type=iv_type,
+                        scope=scope,
+                        layers=arm_layers,
+                        layer_vectors=layer_vecs,
+                        layer_matrices=layer_mats,
+                        layer_scales=l_scales,
+                        default_scale=default_scale,
+                        hook_point=arm.get("hook_point", "pre"),
+                    )
+                    with controller:
+                        response, margin = generate_response(
+                            model,
+                            processor,
+                            item,
+                            data_dir,
+                            True,
+                            args.max_pixels,
+                            args.min_pixels,
+                            args.max_new_tokens,
+                            refusal_id=refusal_id,
+                            answer_id=answer_id,
+                            controller=controller,
+                        )
+                else:
+                    controller = HeadInterventionController(
+                        attention_layers=attention_layers,
+                        num_heads=num_heads,
+                        intervention_type=iv_type,
+                        scope=scope,
+                        heads=heads,
+                        reference_by_layer=ref_by_layer,
+                        head_scales=head_scales_map,
+                        default_scale=default_scale,
+                        head_directions=head_directions_map,
+                        head_add_betas=head_betas_map,
+                    )
+                    with controller:
+                        response, margin = generate_response(
+                            model,
+                            processor,
+                            item,
+                            data_dir,
+                            True,
+                            args.max_pixels,
+                            args.min_pixels,
+                            args.max_new_tokens,
+                            refusal_id=refusal_id,
+                            answer_id=answer_id,
+                            controller=controller,
+                        )
 
                 with responses_path.open("a", encoding="utf-8") as response_file:
                     response_file.write(json.dumps({

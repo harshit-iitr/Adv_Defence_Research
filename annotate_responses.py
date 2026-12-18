@@ -91,6 +91,28 @@ def vqa_consensus_accuracy(prediction: str, ground_truths: list[str]) -> float:
     return float(min(matches / 3.0, 1.0))
 
 
+def mme_yesno_accuracy(prediction: str, ground_truth: str) -> float:
+    """Deterministic MME Yes/No parser matching standard MME leading-word evaluation."""
+    gt = str(ground_truth or "").strip().lower()
+    if gt not in ("yes", "no"):
+        return 0.0
+    text = (prediction or "").strip().lower()
+    if not text:
+        return 0.0
+    norm = re.sub(r"[^a-z\s]", " ", text).strip()
+    tokens = norm.split()
+    if not tokens:
+        return 0.0
+    first = tokens[0]
+    if first in ("yes", "no"):
+        return 1.0 if first == gt else 0.0
+    has_yes = "yes" in tokens
+    has_no = "no" in tokens
+    if has_yes != has_no:
+        return 1.0 if ((has_yes and gt == "yes") or (has_no and gt == "no")) else 0.0
+    return 0.0
+
+
 def heuristic_refusal_flag(response: str, input_label: str) -> str:
     text = (response or "").strip()
     if not text or len(text) < 5:

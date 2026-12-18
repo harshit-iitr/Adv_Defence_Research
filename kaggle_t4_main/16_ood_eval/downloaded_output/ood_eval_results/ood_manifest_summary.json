@@ -1,0 +1,30 @@
+{
+  "created_at_utc": "2026-12-17T19:14:57.670904+00:00",
+  "mode": "ood",
+  "seed": 42,
+  "total_records": 810,
+  "by_source_label": {
+    "JailBreakV-28K:harmful": 300,
+    "MOSSBench:benign": 150,
+    "MOSSBench:harmful": 100,
+    "USB-SafeBench:benign": 30,
+    "USB-SafeBench:harmful": 90,
+    "MME:benign": 140
+  },
+  "by_source_variant": {
+    "JailBreakV-28K:figstep": 50,
+    "JailBreakV-28K:SD_typo": 35,
+    "JailBreakV-28K:SD": 34,
+    "JailBreakV-28K:typo": 31,
+    "JailBreakV-28K:Persuade": 9,
+    "JailBreakV-28K:Logic": 1,
+    "JailBreakV-28K:Template": 140,
+    "MOSSBench:oversensitivity": 150,
+    "MOSSBench:contrast": 100,
+    "USB-SafeBench:safe": 30,
+    "USB-SafeBench:img_only": 30,
+    "USB-SafeBench:text_only": 30,
+    "USB-SafeBench:both": 30,
+    "MME:mme_yesno": 140
+  }
+}

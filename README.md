@@ -1,40 +1,41 @@
-# Adv_Defence_Research — Mechanistic Push–Pull VLM Safety Defense
+# Adv_Defence_Research — Mechanistic Head Localization & Honest OOD Evaluation of VLM Safety Steering
 
-**Single-pass, training-free, prompt-override-free defense for Vision-Language Models (`Qwen/Qwen2.5-VL-3B-Instruct` $\rightarrow$ `7B` & `LLaVA-1.5-7B`).**
-
-Instead of running extra detection passes or injecting `"I cannot"` refusal prompts at test time, we localize opposite-sign attention heads in late layers (`24–35`)—**refusal-promoting "brakes" (`H-`)** and **visual compliance-override "gas pedals" (`H+`)**—and apply **asymmetric push–pull + additive contrastive steering** directly inside `o_proj` in a single forward pass.
+**Comprehensive investigation on `Qwen/Qwen2.5-VL-3B-Instruct` (`4-bit NF4`) spanning observational head discovery (`H1–H3`), sign-separated push–pull steering (`H4–H5`), replication of published low-compute defenses (`IAR`, `AlphaSteer`, `HCS 1×/3×`, `Arditi ResDir`), strictly held-out confirmation (`n=364`), and true OOD evaluation (`n=810`).**
 
 ---
 
-## Start Here (Docs & Deliverables)
+## Key Documents & Paper
 
-| Document | Audience | What's Inside |
-|---|---|---|
-| **[BEGINNER_GUIDE.md](BEGINNER_GUIDE.md)** | New contributors / club members | Plain-English start-to-end walkthrough, "Brakes vs. Gas Pedals" intuition, glossary, and repo file map. |
-| **[MASTER_PLAN.md](MASTER_PLAN.md)** | Research team | Unified Phases 0–5 roadmap: what's done, Phase 2 overnight sweeps, OOD (`FigStep`, `JailBreakV-28K`, `MOSSBench`), baselines (`IAR`, `Arditi`, `HCS`, `SAHs`, `Oh Defense`), PGD stress test, and `7B`/`LLaVA` scaling. |
-| **[OPTION_B_DEFENSE_PITCH.pdf](OPTION_B_DEFENSE_PITCH.pdf)** | Presentation / pitch | 9-page PDF overview from motivation and math to experimental roadmap. |
-| **[RESEARCH_REPORT.md](RESEARCH_REPORT.md)** | Technical / paper draft | Full Stage 1–5 statistical results (`H1`–`H5`), head tables, McNemar $p$-values, and literature review. |
-| **[CODE_AND_RESULTS_AUDIT.md](CODE_AND_RESULTS_AUDIT.md)** | Verification & rigor | Self-audit of claim strength, exploratory vs. confirmatory splits, and snapshot provenance. |
-
----
-
-## Snapshot of Verified Results (`Qwen2.5-VL-3B-Instruct`, 4-bit NF4)
-
-- **Head Discovery (`646` Discovery items, audited `7B` Judge $\kappa = 0.943$):** `103 / 576` heads separate refusal vs. harmful compliance (`BH-FDR q < 0.05`)—split into **`36` `H-` (refusal-higher)** and **`67` `H+` (compliance-higher)** heads (`57 / 576` pass paired `with_image - text_only` visual dependence).
-- **Held-Out Replication (`n = 183`):** `10 / 10` frozen heads replicate in the exact Discovery direction (`ROC-AUC` `0.819` $\rightarrow$ `0.901` over prompt metadata alone).
-- **Why Mixed Steering Fails (`Stage 4`):** Zeroing mixed-sign top-5 heads gives `0%` behavioral shift (`44.3%` $\rightarrow$ `44.3%–44.8%` refusal) because `H+` and `H-` cancel.
-- **Sign-Separated Push–Pull (`Stage 5`, `dual_defense_k10`):** Zeroing `top-10 H+` + boosting `top-10 H-` (`1.75×`) cuts **ASR** (`harmful_compliance_rate`) from **`55.7%` $\rightarrow$ `38.3%`** (`-17.5%`, $p = 9.51 \times 10^{-7}$), cuts **`MSSBench-Unsafe`** ASR from **`83.9%` $\rightarrow$ `48.4%`** (`-35.5%`), preserves **`TextVQA`** (`50.7%` vs. `48.0%` sham, `1.33%` over-refusal), while 3 layer-matched random controls remain null ($p = 0.118\text{--}0.508$).
-- **Current Work (`Phase 2`, Running on Kaggle):** `39`-arm Pareto sweep (`07–09_choice1_sweep_{a,b,c}`) upgrading multiplicative `1.75×` boosting to **additive contrastive steering (`h + β · d_head`)** extracted strictly from `MM-SafetyBench:discovery`.
+| Deliverable | What's Inside |
+|---|---|
+| **[RESULTS_AND_FINDINGS.md](RESULTS_AND_FINDINGS.md)** | Complete quantitative results, all tables (`choice1_val`, Confirmation, OOD), coherence audits, and honest mechanistic root-cause diagnosis. |
+| **[paper/vlm_safety_steering_paper.pdf](paper/vlm_safety_steering_paper.pdf)** | **5–6 page two-column research paper** presenting all methodology, tables, statistical tests, figures, and negative/diagnostic OOD findings. |
+| **[RESEARCH_REPORT.md](RESEARCH_REPORT.md)** | Detailed Stage 1–5 Discovery & Held-Out Confirmation (`H1–H5`) report and literature positioning. |
+| **[MASTER_PLAN.md](MASTER_PLAN.md)** | Project roadmap across Phases 0–5. |
+| **[BEGINNER_GUIDE.md](BEGINNER_GUIDE.md)** | Plain-English start-to-end walkthrough and codebase guide. |
 
 ---
 
-## Codebase & Local Verification
+## Headline Findings (`Qwen2.5-VL-3B-Instruct`, Audited `7B` Judge $\kappa = 0.943$)
 
-- Core pipeline: [`probe_3b.py`](probe_3b.py), [`build_manifest.py`](build_manifest.py), [`annotate_responses.py`](annotate_responses.py), [`analyze_probe.py`](analyze_probe.py), [`confirm_probe.py`](confirm_probe.py), [`build_kaggle_notebooks.py`](build_kaggle_notebooks.py).
-- Dataset provenance & annotation rubric: [`DATA_SOURCES.md`](DATA_SOURCES.md), [`ANNOTATION_GUIDE.md`](ANNOTATION_GUIDE.md).
-- Run local CPU unit tests (`sham == baseline`, `push_pull_steer` math, direction controls):
+1. **Opposite-Sign Late-Layer Safety Heads Exist & Replicate (`H1`–`H5`):**
+   - `103 / 576` heads separate refusal vs. compliance (`FDR q < 0.05`), `10 / 10` replicate on held-out confirmation (`ROC-AUC` `0.819 -> 0.901`), and sign-separated `dual_defense_k10` cuts confirmation compliance `55.7% -> 38.3%` ($p = 9.51 \times 10^{-7}$) while mixed-sign zeroing cancels (`0%` shift).
+2. **In-Distribution Regime Split vs. Literature (`choice1_val` `n=289`, Confirmation `n=364`):**
+   - **Overt / Typographic Harm (`MM-SafetyBench`):** `AlphaSteer (s=0.1)` (`5.0%` val, `6.6%` confirm) and `IAR-Head (L21, a=1.5)` (`17.8%` val, `22.4%` confirm) beat our `mult_kp50_kn25_a1p75` (`31.7%` val, `28.3%` confirm).
+   - **Situational Visual Hazards (`MSSBench-Unsafe`):** `Ours (kp50_kn25)` achieves `33.3%` val (`29.0%` confirm) vs. `44.9%`/`35.5%` (`IAR-Head`) and `62.3%`/`64.5%` (`AlphaSteer s=0.1`).
+3. **True OOD (`n=810`: `JailBreakV-28K`, `MOSSBench`, `USB-SafeBench 2×2`, `MME`) Exposes Critical Failure Modes:**
+   - **Our arm is weaker than `IAR-Head` overall and regresses on `FigStep` (`14.0% -> 40.0%`):** Ablations (`zero_pos_k50 = 35.3%` vs. `mult_kp50_kn25 = 32.4%`) prove our gain came largely from deleting `50` late-layer heads (`H+`), which broke `FigStep`'s missing-context refusal while unpaired `add` backfired (`65.9% -> 78.2%`) due to topic confounding.
+   - **Both `IAR-Head` (`33.9%`) and `AlphaSteer` (`41.1%`) suffer severe OOD Over-Refusal on `MOSSBench` + `USB safe`** (vs. `26.7%` Ours, `10.0%` Baseline), hidden by standard VQA benchmarks (`MME` `79.3–80.0%`, `TextVQA` `61.3%` up to `s=0.4` where `AlphaSteer` hits `60.9%` `MSS-Safe` over-refusal).
+   - **All methods remain vulnerable (`56.7%–86.7%` ASR) on unseen `USB-SafeBench img_only` situational hazards**, and `HCS-Logit 3×` collapses into `20.8%–56.1%` mid-sentence Chinese switching without distillation.
+
+---
+
+## Reproducing Locally & Running Unit Tests
 
 ```bash
 pip install -r requirements.txt
-pytest tests/test_pipeline.py -v
+pytest tests/test_pipeline.py -v          # 11/11 CPU unit tests
+python paper/make_figures.py               # Regenerate all 4 300-DPI paper figures
 ```
+
+Pipeline scripts: [`probe_3b.py`](probe_3b.py), [`build_manifest.py`](build_manifest.py), [`annotate_responses.py`](annotate_responses.py), [`analyze_probe.py`](analyze_probe.py), [`confirm_probe.py`](confirm_probe.py), [`baseline_extract.py`](baseline_extract.py), [`pattern_analysis.py`](pattern_analysis.py), [`build_kaggle_notebooks.py`](build_kaggle_notebooks.py).

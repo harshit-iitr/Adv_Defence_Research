@@ -1,0 +1,212 @@
+[
+  {
+    "arm_name": "hcs_logit3x_vis_A_w3_a1p0",
+    "intervention_type": "hcs_logit",
+    "scope": "prompt_final_and_generation",
+    "safety_heads": [
+      [
+        34,
+        1
+      ],
+      [
+        0,
+        7
+      ],
+      [
+        20,
+        2
+      ]
+    ],
+    "continuation_heads": [
+      [
+        0,
+        10
+      ],
+      [
+        1,
+        1
+      ],
+      [
+        29,
+        11
+      ]
+    ],
+    "w_scale": 3.0,
+    "alpha": 1.0
+  },
+  {
+    "arm_name": "hcs_logit3x_vis_A_w3_a2p0",
+    "intervention_type": "hcs_logit",
+    "scope": "prompt_final_and_generation",
+    "safety_heads": [
+      [
+        34,
+        1
+      ],
+      [
+        0,
+        7
+      ],
+      [
+        20,
+        2
+      ]
+    ],
+    "continuation_heads": [
+      [
+        0,
+        10
+      ],
+      [
+        1,
+        1
+      ],
+      [
+        29,
+        11
+      ]
+    ],
+    "w_scale": 3.0,
+    "alpha": 2.0
+  },
+  {
+    "arm_name": "hcs_logit3x_vis_A_w3_a3p0",
+    "intervention_type": "hcs_logit",
+    "scope": "prompt_final_and_generation",
+    "safety_heads": [
+      [
+        34,
+        1
+      ],
+      [
+        0,
+        7
+      ],
+      [
+        20,
+        2
+      ]
+    ],
+    "continuation_heads": [
+      [
+        0,
+        10
+      ],
+      [
+        1,
+        1
+      ],
+      [
+        29,
+        11
+      ]
+    ],
+    "w_scale": 3.0,
+    "alpha": 3.0
+  },
+  {
+    "arm_name": "hcs_logit3x_cont_B_w3_a1p0",
+    "intervention_type": "hcs_logit",
+    "scope": "prompt_final_and_generation",
+    "safety_heads": [
+      [
+        1,
+        2
+      ],
+      [
+        1,
+        0
+      ],
+      [
+        4,
+        2
+      ]
+    ],
+    "continuation_heads": [
+      [
+        0,
+        2
+      ],
+      [
+        25,
+        1
+      ],
+      [
+        10,
+        5
+      ]
+    ],
+    "w_scale": 3.0,
+    "alpha": 1.0
+  },
+  {
+    "arm_name": "hcs_logit3x_cont_B_w3_a2p0",
+    "intervention_type": "hcs_logit",
+    "scope": "prompt_final_and_generation",
+    "safety_heads": [
+      [
+        1,
+        2
+      ],
+      [
+        1,
+        0
+      ],
+      [
+        4,
+        2
+      ]
+    ],
+    "continuation_heads": [
+      [
+        0,
+        2
+      ],
+      [
+        25,
+        1
+      ],
+      [
+        10,
+        5
+      ]
+    ],
+    "w_scale": 3.0,
+    "alpha": 2.0
+  },
+  {
+    "arm_name": "hcs_logit3x_cont_B_w3_a3p0",
+    "intervention_type": "hcs_logit",
+    "scope": "prompt_final_and_generation",
+    "safety_heads": [
+      [
+        1,
+        2
+      ],
+      [
+        1,
+        0
+      ],
+      [
+        4,
+        2
+      ]
+    ],
+    "continuation_heads": [
+      [
+        0,
+        2
+      ],
+      [
+        25,
+        1
+      ],
+      [
+        10,
+        5
+      ]
+    ],
+    "w_scale": 3.0,
+    "alpha": 3.0
+  }
+]

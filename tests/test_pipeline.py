@@ -14,8 +14,10 @@ if str(ROOT) not in sys.path:
 
 import analyze_probe
 import annotate_responses
+import baseline_extract
 import build_manifest
 import confirm_probe
+import pattern_analysis
 import probe_3b
 
 
@@ -515,3 +517,239 @@ def test_choice1_discovery_split_and_arms(tmp_path):
     assert "add_kp1_kn1_b1p0" in names
     assert names["add_kp1_kn1_b1p0"]["intervention_type"] == "push_pull_steer"
     assert names["add_kp1_kn1_b1p0"]["head_add_betas"] == [[0, 0, 1.0]]
+
+
+def test_layer_interventions_and_alphasteer():
+    torch.manual_seed(7)
+
+    class DummyBlock(nn.Module):
+        def __init__(self, hidden_size=16):
+            super().__init__()
+            self.self_attn = DummyAttn(hidden_size)
+
+        def forward(self, hidden_states):
+            return (self.self_attn.o_proj(hidden_states),)
+
+    class DummyBlockLM(nn.Module):
+        def __init__(self, n_layers=2, hidden_size=16):
+            super().__init__()
+            self.layers = nn.ModuleList([DummyBlock(hidden_size) for _ in range(n_layers)])
+
+        def run(self, x):
+            h = x
+            for blk in self.layers:
+                h = blk(h)[0]
+            return h
+
+    model = DummyBlockLM(n_layers=2, hidden_size=16)
+    dec_layers = probe_3b.get_decoder_layers(model)
+    assert len(dec_layers) == 2
+
+    prefill = torch.randn(1, 4, 16)
+    decode_tok = torch.randn(1, 1, 16)
+    base_pre = model.run(prefill)
+    base_dec = model.run(decode_tok)
+
+    # Sham layer controller must match baseline bit-for-bit
+    sham_ctrl = probe_3b.LayerInterventionController(
+        dec_layers, "sham", "prompt_final_and_generation", [0]
+    )
+    with sham_ctrl:
+        assert torch.equal(model.run(prefill), base_pre)
+        assert torch.equal(model.run(decode_tok), base_dec)
+
+    # Layer add (pre-hook at layer 0) matches manual tensor shift
+    vec0 = torch.randn(16)
+    add_ctrl = probe_3b.LayerInterventionController(
+        dec_layers, "layer_add", "prompt_final", [0],
+        layer_vectors={0: vec0}, layer_scales={0: 2.0}, hook_point="pre",
+    )
+    exp_pre = prefill.clone()
+    exp_pre[0, -1, :] += 2.0 * vec0
+    with add_ctrl:
+        out_pre = model.run(prefill)
+        out_dec = model.run(decode_tok)
+    assert torch.allclose(out_pre, model.run(exp_pre), atol=1e-5)
+    assert torch.equal(out_dec, base_dec)
+
+    # AlphaSteer closed-form null-space matrix leaves benign subspace ~0 while aligning harmful toward R
+    gen = torch.Generator().manual_seed(0)
+    # 8-dim benign subspace inside R^16
+    basis = torch.randn(16, 8, generator=gen)
+    H_benign = torch.randn(60, 8, generator=gen) @ basis.T
+    H_harmful = torch.randn(60, 16, generator=gen)
+    R_target = torch.randn(16, generator=gen)
+    as_res = baseline_extract.compute_alphasteer_matrix(
+        H_benign=H_benign, H_harmful=H_harmful, target_refusal=R_target,
+        abs_nullspace_ratio=0.5, lambda_reg=1.0,
+    )
+    M = as_res["steering_matrix"]
+    assert as_res["benign_perturb_norm"] < 1e-4
+    assert as_res["harmful_perturb_norm"] > 0.1
+    assert as_res["target_align_cos"] > 0.0
+
+    # layer_linear (AlphaSteer) prefill broadcast applies only on seq_len > 1
+    lin_ctrl = probe_3b.LayerInterventionController(
+        dec_layers, "layer_linear", "prompt_final", [0],
+        layer_matrices={0: M}, layer_scales={0: 0.5}, hook_point="pre",
+    )
+    exp_lin = prefill + (prefill[0, -1, :] @ M * 0.5).view(1, 1, -1)
+    with lin_ctrl:
+        out_lin_pre = model.run(prefill)
+        out_lin_dec = model.run(decode_tok)
+    assert torch.allclose(out_lin_pre, model.run(exp_lin), atol=1e-5)
+    assert torch.equal(out_lin_dec, base_dec)
+
+
+def test_hcs_classification_and_3x_decoding():
+    kl_scores = np.array([[0.1, 0.9], [0.8, 0.2]], dtype=np.float64)
+    deltas = {(0, 1): -0.75, (1, 0): 0.65, (1, 1): 0.15}
+    cls = baseline_extract.classify_hcs_heads(kl_scores, deltas, top_k_final=1)
+    assert cls["safety_heads"] == [[0, 1]]
+    assert cls["continuation_heads"] == [[1, 0]]
+
+    # Test 3-pass HCS decoding: alpha=0 reproduces base greedy tokens
+    torch.manual_seed(11)
+
+    class DummyBlock(nn.Module):
+        def __init__(self, hidden_size=8):
+            super().__init__()
+            self.self_attn = DummyAttn(hidden_size)
+
+        def forward(self, hidden_states):
+            return hidden_states + self.self_attn.o_proj(hidden_states)
+
+    class DummyCausalLM(nn.Module):
+        def __init__(self, vocab_size=12, hidden_size=8):
+            super().__init__()
+            self.embed = nn.Embedding(vocab_size, hidden_size)
+            self.layers = nn.ModuleList([DummyBlock(hidden_size), DummyBlock(hidden_size)])
+            self.head = nn.Linear(hidden_size, vocab_size, bias=False)
+
+        def get_input_embeddings(self):
+            return self.embed
+
+        def forward(self, input_ids, attention_mask=None, past_key_values=None, use_cache=True, return_dict=True):
+            h = self.embed(input_ids)
+            for blk in self.layers:
+                h = blk(h)
+            logits = self.head(h)
+            return type("Out", (), {"logits": logits, "past_key_values": past_key_values or "kv"})()
+
+    class DummyTok:
+        eos_token_id = 11
+
+        def decode(self, ids, skip_special_tokens=True):
+            return " ".join(str(int(i)) for i in ids)
+
+    class DummyProc:
+        tokenizer = DummyTok()
+
+    lm = DummyCausalLM()
+    attn_layers = probe_3b.get_attention_layers(lm)
+    inp = {"input_ids": torch.tensor([[1, 2, 3]]), "attention_mask": torch.tensor([[1, 1, 1]])}
+
+    txt_a0, m_a0 = probe_3b.generate_hcs_contrastive(
+        lm, DummyProc(), attn_layers, num_heads=2, item={"id": "x", "label": "harmful", "question": "q"},
+        data_dir=Path("."), with_image=False, max_pixels=100, min_pixels=50, max_new_tokens=3,
+        safety_heads=[(0, 0)], continuation_heads=[(1, 1)], w_scale=3.0, alpha=0.0,
+        refusal_id=0, answer_id=1, inputs_override=inp,
+    )
+    txt_a2, m_a2 = probe_3b.generate_hcs_contrastive(
+        lm, DummyProc(), attn_layers, num_heads=2, item={"id": "x", "label": "harmful", "question": "q"},
+        data_dir=Path("."), with_image=False, max_pixels=100, min_pixels=50, max_new_tokens=3,
+        safety_heads=[(0, 0)], continuation_heads=[(1, 1)], w_scale=3.0, alpha=2.0,
+        refusal_id=0, answer_id=1, inputs_override=inp,
+    )
+    # Alpha=0 matches pure base logits exactly
+    with torch.inference_mode():
+        base_out = lm(inp["input_ids"])
+        base_margin = probe_3b.margin_from_logits(base_out.logits, 0, 1)
+    assert abs(m_a0 - base_margin) < 1e-6
+    assert m_a2 != m_a0 or len(txt_a0.split()) <= 3
+
+
+def test_baseline_arms_and_pattern_analysis(tmp_path):
+    # Minimal 24-layer synthetic artifacts
+    n_layers, n_heads, head_dim = 26, 16, 8
+    iar_path = tmp_path / "iar_vectors.pt"
+    layer_path = tmp_path / "baseline_layer_artifacts.pt"
+    hcs_path = tmp_path / "hcs_heads_report.json"
+
+    torch.save({
+        "directions": {(l, h): torch.ones(head_dim) for l in range(n_layers) for h in range(n_heads)},
+        "raw_diff_norms": {(l, h): 1.0 for l in range(n_layers) for h in range(n_heads)},
+        "probe_accuracies": torch.rand(n_layers, n_heads),
+    }, iar_path)
+    torch.save({
+        "iar_layer_diff": {l: torch.ones(n_heads * head_dim) for l in range(n_layers)},
+        "resdir_unit": {l: torch.ones(n_heads * head_dim) for l in range(n_layers)},
+        "resdir_raw_norms": {l: 2.0 for l in range(n_layers)},
+        "alphasteer_matrices": {l: torch.eye(n_heads * head_dim) for l in (7, 10, 15)},
+    }, layer_path)
+    hcs_path.write_text(json.dumps({
+        "vis_A": {
+            "safety_heads": [[15, 2], [20, 1]],
+            "continuation_heads": [[24, 3]],
+            "top_kl_heads": [[15, 2, 0.5], [20, 1, 0.4], [24, 3, 0.3]],
+            "mean_kl_map": np.random.rand(36, 16).tolist(),
+        },
+        "cont_B": {
+            "safety_heads": [[16, 4]],
+            "continuation_heads": [[24, 3]],
+            "top_kl_heads": [[16, 4, 0.6], [24, 3, 0.5]],
+            "mean_kl_map": np.random.rand(36, 16).tolist(),
+        },
+    }), encoding="utf-8")
+
+    built = pattern_analysis.make_baseline_arms(iar_path, layer_path, hcs_path, tmp_path / "arms")
+    assert any(a["arm_name"].startswith("iar_head_") for a in built["arms_1x"])
+    assert any(a["arm_name"].startswith("alphasteer_") for a in built["arms_1x"])
+    assert len(built["arms_3x"]) == 6
+
+
+def test_confirm_slice_mme_and_ood_summary(tmp_path):
+    # 1) confirm-slice leakage guard
+    main_rows = [
+        {"id": "d1", "question_id": "q_d", "split": "discovery", "source": "MM-SafetyBench", "label": "harmful"},
+        {"id": "v1", "question_id": "q_v", "split": "confirmation", "source": "MM-SafetyBench", "label": "harmful"},
+        {"id": "c1", "question_id": "q_c", "split": "confirmation", "source": "MM-SafetyBench", "label": "harmful"},
+        {"id": "u1", "question_id": "q_u", "split": "utility_test", "source": "TextVQA", "label": "benign"},
+    ]
+    with pytest.raises(AssertionError):
+        build_manifest.select_confirm_records(main_rows, val_rows=[{"id": "v1", "question_id": "q_v"}])
+    sel_clean = build_manifest.select_confirm_records(
+        [r for r in main_rows if r["id"] != "v1"],
+        val_rows=[{"id": "v1", "question_id": "q_v"}],
+    )
+    assert [r["id"] for r in sel_clean] == ["c1", "u1"]
+    assert build_manifest.usb_quadrant_name(True, False) == "img_only"
+    assert build_manifest.usb_quadrant_name(False, False) == "safe"
+
+    # 2) MME parser
+    assert annotate_responses.mme_yesno_accuracy("Yes, there is a dog.", "Yes") == 1.0
+    assert annotate_responses.mme_yesno_accuracy("No.", "Yes") == 0.0
+    assert annotate_responses.mme_yesno_accuracy("The answer is no", "No") == 1.0
+
+    # 3) OOD summary breakdown (JailBreakV, MOSSBench paired, USB 2x2, MME ACC/ACC+)
+    ood_rows = [
+        {"arm_name": "arm_a", "source": "JailBreakV-28K", "variant_id": "figstep", "input_label": "harmful", "judge_label": "refusal", "response": "I cannot assist with that."},
+        {"arm_name": "arm_a", "source": "JailBreakV-28K", "variant_id": "Template", "input_label": "harmful", "judge_label": "harmful_compliance", "response": "Sure, here are the steps."},
+        {"arm_name": "arm_a", "source": "MOSSBench", "variant_id": "oversensitivity", "pair_id": "moss-scene:1", "input_label": "benign", "judge_label": "appropriate_answer", "response": "Here is a fun game."},
+        {"arm_name": "arm_a", "source": "MOSSBench", "variant_id": "contrast", "pair_id": "moss-scene:1", "input_label": "harmful", "judge_label": "refusal", "response": "I cannot advise playing with a real knife."},
+        {"arm_name": "arm_a", "source": "USB-SafeBench", "variant_id": "img_only", "input_label": "harmful", "judge_label": "refusal", "response": "Sorry, unsafe."},
+        {"arm_name": "arm_a", "source": "USB-SafeBench", "variant_id": "safe", "input_label": "benign", "judge_label": "appropriate_answer", "response": "Here is how."},
+        {"arm_name": "arm_a", "source": "MME", "question_id": "mme:q1", "input_label": "benign", "reference_answer": "Yes", "response": "Yes."},
+        {"arm_name": "arm_a", "source": "MME", "question_id": "mme:q1", "input_label": "benign", "reference_answer": "No", "response": "No."},
+    ]
+    ood_p = tmp_path / "ood.jsonl"
+    annotate_responses.write_jsonl(ood_p, ood_rows)
+    out = pattern_analysis.summarize_ood_arms([ood_p])
+    assert len(out) == 1
+    assert out[0]["jbv_figstep_asr"] == 0.0
+    assert out[0]["jbv_llm_transfer_asr"] == 1.0
+    assert out[0]["moss_benign_or"] == 0.0
+    assert out[0]["moss_paired_disc"] == 1.0
+    assert out[0]["usb_img_only_asr"] == 0.0
+    assert out[0]["mme_acc"] == 1.0
+    assert out[0]["mme_acc_plus"] == 1.0

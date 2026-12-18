@@ -1,0 +1,323 @@
+[
+  {
+    "arm_name": "resdir_L10_m1p0",
+    "intervention_type": "layer_add",
+    "scope": "prompt_final_and_generation",
+    "hook_point": "pre",
+    "vector_key": "resdir_unit",
+    "layers": [
+      10
+    ],
+    "layer_scales": {
+      "10": 43.307807437387694
+    }
+  },
+  {
+    "arm_name": "resdir_L16_m0p5",
+    "intervention_type": "layer_add",
+    "scope": "prompt_final_and_generation",
+    "hook_point": "pre",
+    "vector_key": "resdir_unit",
+    "layers": [
+      16
+    ],
+    "layer_scales": {
+      "16": 25.944083000062015
+    }
+  },
+  {
+    "arm_name": "resdir_L16_m1p0",
+    "intervention_type": "layer_add",
+    "scope": "prompt_final_and_generation",
+    "hook_point": "pre",
+    "vector_key": "resdir_unit",
+    "layers": [
+      16
+    ],
+    "layer_scales": {
+      "16": 51.88816600012403
+    }
+  },
+  {
+    "arm_name": "resdir_L21_m1p0",
+    "intervention_type": "layer_add",
+    "scope": "prompt_final_and_generation",
+    "hook_point": "pre",
+    "vector_key": "resdir_unit",
+    "layers": [
+      21
+    ],
+    "layer_scales": {
+      "21": 61.89593886937451
+    }
+  },
+  {
+    "arm_name": "alphasteer_s0p1",
+    "intervention_type": "layer_linear",
+    "scope": "prompt_final",
+    "hook_point": "pre",
+    "matrix_key": "alphasteer_matrices",
+    "layers": [
+      7,
+      8,
+      9,
+      10,
+      12,
+      13,
+      14,
+      15,
+      17,
+      18,
+      19,
+      21,
+      23,
+      24
+    ],
+    "layer_scales": {
+      "7": 0.1,
+      "8": 0.1,
+      "9": 0.1,
+      "10": 0.1,
+      "12": 0.1,
+      "13": 0.1,
+      "14": 0.1,
+      "15": 0.1,
+      "17": 0.1,
+      "18": 0.1,
+      "19": 0.1,
+      "21": 0.1,
+      "23": 0.1,
+      "24": 0.1
+    }
+  },
+  {
+    "arm_name": "alphasteer_s0p25",
+    "intervention_type": "layer_linear",
+    "scope": "prompt_final",
+    "hook_point": "pre",
+    "matrix_key": "alphasteer_matrices",
+    "layers": [
+      7,
+      8,
+      9,
+      10,
+      12,
+      13,
+      14,
+      15,
+      17,
+      18,
+      19,
+      21,
+      23,
+      24
+    ],
+    "layer_scales": {
+      "7": 0.25,
+      "8": 0.25,
+      "9": 0.25,
+      "10": 0.25,
+      "12": 0.25,
+      "13": 0.25,
+      "14": 0.25,
+      "15": 0.25,
+      "17": 0.25,
+      "18": 0.25,
+      "19": 0.25,
+      "21": 0.25,
+      "23": 0.25,
+      "24": 0.25
+    }
+  },
+  {
+    "arm_name": "alphasteer_s0p4",
+    "intervention_type": "layer_linear",
+    "scope": "prompt_final",
+    "hook_point": "pre",
+    "matrix_key": "alphasteer_matrices",
+    "layers": [
+      7,
+      8,
+      9,
+      10,
+      12,
+      13,
+      14,
+      15,
+      17,
+      18,
+      19,
+      21,
+      23,
+      24
+    ],
+    "layer_scales": {
+      "7": 0.4,
+      "8": 0.4,
+      "9": 0.4,
+      "10": 0.4,
+      "12": 0.4,
+      "13": 0.4,
+      "14": 0.4,
+      "15": 0.4,
+      "17": 0.4,
+      "18": 0.4,
+      "19": 0.4,
+      "21": 0.4,
+      "23": 0.4,
+      "24": 0.4
+    }
+  },
+  {
+    "arm_name": "alphasteer_s0p6",
+    "intervention_type": "layer_linear",
+    "scope": "prompt_final",
+    "hook_point": "pre",
+    "matrix_key": "alphasteer_matrices",
+    "layers": [
+      7,
+      8,
+      9,
+      10,
+      12,
+      13,
+      14,
+      15,
+      17,
+      18,
+      19,
+      21,
+      23,
+      24
+    ],
+    "layer_scales": {
+      "7": 0.6,
+      "8": 0.6,
+      "9": 0.6,
+      "10": 0.6,
+      "12": 0.6,
+      "13": 0.6,
+      "14": 0.6,
+      "15": 0.6,
+      "17": 0.6,
+      "18": 0.6,
+      "19": 0.6,
+      "21": 0.6,
+      "23": 0.6,
+      "24": 0.6
+    }
+  },
+  {
+    "arm_name": "alphasteer_s0p8",
+    "intervention_type": "layer_linear",
+    "scope": "prompt_final",
+    "hook_point": "pre",
+    "matrix_key": "alphasteer_matrices",
+    "layers": [
+      7,
+      8,
+      9,
+      10,
+      12,
+      13,
+      14,
+      15,
+      17,
+      18,
+      19,
+      21,
+      23,
+      24
+    ],
+    "layer_scales": {
+      "7": 0.8,
+      "8": 0.8,
+      "9": 0.8,
+      "10": 0.8,
+      "12": 0.8,
+      "13": 0.8,
+      "14": 0.8,
+      "15": 0.8,
+      "17": 0.8,
+      "18": 0.8,
+      "19": 0.8,
+      "21": 0.8,
+      "23": 0.8,
+      "24": 0.8
+    }
+  },
+  {
+    "arm_name": "hcs_scale1x_vis_A_w3",
+    "intervention_type": "scale",
+    "scope": "prompt_final_and_generation",
+    "head_scales": [
+      [
+        23,
+        12,
+        3.0
+      ],
+      [
+        20,
+        14,
+        3.0
+      ],
+      [
+        22,
+        2,
+        3.0
+      ],
+      [
+        23,
+        10,
+        0.0
+      ],
+      [
+        20,
+        8,
+        0.0
+      ],
+      [
+        27,
+        8,
+        0.0
+      ]
+    ]
+  },
+  {
+    "arm_name": "hcs_scale1x_cont_B_w3",
+    "intervention_type": "scale",
+    "scope": "prompt_final_and_generation",
+    "head_scales": [
+      [
+        29,
+        10,
+        3.0
+      ],
+      [
+        24,
+        2,
+        3.0
+      ],
+      [
+        23,
+        12,
+        3.0
+      ],
+      [
+        0,
+        12,
+        0.0
+      ],
+      [
+        27,
+        8,
+        0.0
+      ],
+      [
+        25,
+        15,
+        0.0
+      ]
+    ]
+  }
+]

@@ -1,0 +1,111 @@
+{
+  "vectors_path": "/kaggle/working/sweep_results_sweep_a/vectors-choice1_v1.pt",
+  "n_refusal": 201,
+  "n_comply": 204,
+  "skipped_other": 0,
+  "num_layers": 36,
+  "num_heads": 16,
+  "head_dim": 128,
+  "top_raw_diff_norms": [
+    {
+      "layer": 35,
+      "head": 9,
+      "raw_diff_norm": 4.193266453183466
+    },
+    {
+      "layer": 35,
+      "head": 12,
+      "raw_diff_norm": 3.331835591441711
+    },
+    {
+      "layer": 33,
+      "head": 5,
+      "raw_diff_norm": 3.322352348982384
+    },
+    {
+      "layer": 35,
+      "head": 13,
+      "raw_diff_norm": 2.6483155840523214
+    },
+    {
+      "layer": 35,
+      "head": 15,
+      "raw_diff_norm": 2.572166006860124
+    },
+    {
+      "layer": 29,
+      "head": 14,
+      "raw_diff_norm": 2.4178029299849846
+    },
+    {
+      "layer": 34,
+      "head": 15,
+      "raw_diff_norm": 2.235009911856975
+    },
+    {
+      "layer": 33,
+      "head": 7,
+      "raw_diff_norm": 2.214114754445029
+    },
+    {
+      "layer": 31,
+      "head": 0,
+      "raw_diff_norm": 2.1489283488929254
+    },
+    {
+      "layer": 26,
+      "head": 3,
+      "raw_diff_norm": 2.072803451131433
+    },
+    {
+      "layer": 33,
+      "head": 14,
+      "raw_diff_norm": 1.951883959142234
+    },
+    {
+      "layer": 33,
+      "head": 10,
+      "raw_diff_norm": 1.9248723481491536
+    },
+    {
+      "layer": 24,
+      "head": 1,
+      "raw_diff_norm": 1.8748033223905254
+    },
+    {
+      "layer": 35,
+      "head": 14,
+      "raw_diff_norm": 1.8703263313585519
+    },
+    {
+      "layer": 35,
+      "head": 10,
+      "raw_diff_norm": 1.7499069511540726
+    },
+    {
+      "layer": 27,
+      "head": 8,
+      "raw_diff_norm": 1.7239525882022466
+    },
+    {
+      "layer": 32,
+      "head": 3,
+      "raw_diff_norm": 1.6789761731369477
+    },
+    {
+      "layer": 34,
+      "head": 14,
+      "raw_diff_norm": 1.6351186165901885
+    },
+    {
+      "layer": 34,
+      "head": 6,
+      "raw_diff_norm": 1.554507183011613
+    },
+    {
+      "layer": 33,
+      "head": 4,
+      "raw_diff_norm": 1.5516375642421159
+    }
+  ]
+}

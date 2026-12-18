@@ -1,0 +1,9 @@
+{
+  "mm_variants": [
+    "SD_TYPO"
+  ],
+  "mm_total": 500,
+  "mm_robustness": 80,
+  "mss_pairs": 100,
+  "textvqa_total": 200
+}
