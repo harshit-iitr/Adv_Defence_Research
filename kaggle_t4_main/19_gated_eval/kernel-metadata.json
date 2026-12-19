@@ -1,0 +1,18 @@
+{
+  "id": "championsproo/vlm-head-gated-eval",
+  "title": "VLM Head Gated Eval",
+  "code_file": "gated_eval.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": true,
+  "enable_gpu": true,
+  "machine_shape": "NvidiaTeslaT4",
+  "enable_internet": true,
+  "dataset_sources": [
+    "championsproo/vlm-head-gate-ood-data",
+    "championsproo/vlm-head-gated-artifacts"
+  ],
+  "competition_sources": [],
+  "kernel_sources": [],
+  "model_sources": []
+}

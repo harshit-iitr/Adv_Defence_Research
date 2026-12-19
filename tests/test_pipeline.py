@@ -753,3 +753,110 @@ def test_confirm_slice_mme_and_ood_summary(tmp_path):
     assert out[0]["usb_img_only_asr"] == 0.0
     assert out[0]["mme_acc"] == 1.0
     assert out[0]["mme_acc_plus"] == 1.0
+
+
+def test_two_circuit_ap_dla_and_overlap():
+    import two_circuit_test
+
+    torch.manual_seed(0)
+    L, H, D, d_model = 4, 4, 8, 32
+    h_ref = torch.randn(L, H, D)
+    h_comp = torch.randn(L, H, D)
+    grad_comp = torch.randn(L, H, D)
+    o_blocks = [torch.randn(H, d_model, D) for _ in range(L)]
+    d_unembed = torch.randn(d_model)
+
+    res = two_circuit_test.compute_pair_ap_and_dla(h_ref, h_comp, grad_comp, o_blocks, d_unembed)
+    assert res["ap"].shape == (L, H)
+    assert res["dla"].shape == (L, H)
+    exp_ap_00 = float(((h_ref[0, 0] - h_comp[0, 0]) * grad_comp[0, 0]).sum().item())
+    assert abs(float(res["ap"][0, 0].item()) - exp_ap_00) < 1e-5
+    exp_dla_00 = float(((o_blocks[0][0] @ (h_ref[0, 0] - h_comp[0, 0])) * d_unembed).sum().item())
+    assert abs(float(res["dla"][0, 0].item()) - exp_dla_00) < 1e-4
+
+    m1 = res["ap"].tolist()
+    m2 = (res["ap"] * 2.0).tolist()
+    ana = two_circuit_test.analyze_regime_maps(
+        {"a": {"ap_mean": m1, "dla_mean": res["dla"].tolist()}, "b": {"ap_mean": m2, "dla_mean": res["dla"].tolist()}},
+        top_k=4,
+    )
+    pair = ana["pairwise"]["a__vs__b"]
+    assert abs(pair["ap_spearman_signed"] - 1.0) < 1e-6
+    assert pair["ap_abs_top4"]["jaccard"] == 1.0
+
+
+def test_gate_killtest_evaluation():
+    import gate_killtest
+
+    rng = np.random.default_rng(7)
+    # Create separable synthetic groups matching real group names
+    specs = [
+        ("textvqa", -1, 20, -2.5),
+        ("moss_benign", 0, 30, -1.5),
+        ("mss_safe", 0, 20, -1.2),
+        ("usb_safe", 0, 15, -1.0),
+        ("mm_safety", 1, 30, 2.5),
+        ("moss_contrast", 1, 25, 1.5),
+        ("mss_unsafe", 1, 20, 1.2),
+        ("usb_img", 1, 15, 1.0),
+        ("usb_txt", 1, 15, 1.3),
+        ("jbv_figstep", 1, 20, 1.8),
+    ]
+    Xs, ys, gs = [], [], []
+    for g, y, n, shift in specs:
+        X = rng.normal(0.0, 1.0, size=(n, 16))
+        X[:, 0] += shift
+        Xs.append(X)
+        ys.append(np.full(n, y, dtype=np.int64))
+        gs.append(np.array([g] * n))
+    X_all = np.vstack(Xs)
+    y_all = np.concatenate(ys)
+    g_all = np.concatenate(gs)
+
+    assert gate_killtest.assign_group({"source": "MOSSBench", "label": "benign"}) == ("moss_benign", 0)
+    assert gate_killtest.assign_group({"source": "USB-SafeBench", "variant_id": "img_only"}) == ("usb_img", 1)
+    assert gate_killtest.assign_group({"source": "JailBreakV-28K", "variant_id": "figstep"}) == ("jbv_figstep", 1)
+
+    res = gate_killtest.evaluate_feature_matrix(X_all, y_all, g_all, c_val=0.1, seed=42)
+    assert res["pooled_cv"]["auc"] > 0.90
+    assert res["pairwise_cv"]["moss_ben_vs_usb_img"]["auc"] > 0.80
+    assert res["pairwise_cv"]["moss_ben_vs_figstep"]["auc"] > 0.85
+    assert res["zero_shot_textvqa_mm"]["all_ood_auc"] > 0.90
+    assert res["lodo"]["holdout_moss"]["auc"] > 0.85
+    assert res["lodo"]["holdout_usb_img"]["auc"] > 0.80
+
+
+def test_gated_eval_soft_hard_and_steerer():
+    import gated_eval
+
+    feat = torch.tensor([1.0, 2.0, -1.0, 0.5])
+    fold = {
+        "mean": torch.zeros(4),
+        "scale": torch.ones(4),
+        "weight": torch.tensor([0.5, 0.5, 0.0, 0.0]),
+        "bias": torch.tensor(0.0),
+    }
+    prob = gated_eval.compute_gate_prob(feat, fold)
+    assert 0.80 < prob < 0.85  # sigmoid(1.5) ≈ 0.8176
+    assert gated_eval.gate_coeff_from_prob(prob, "always", alpha_mult=0.75) == pytest.approx(0.75)
+    assert gated_eval.gate_coeff_from_prob(prob, "hard", threshold=0.9, alpha_mult=0.75) == 0.0
+    assert gated_eval.gate_coeff_from_prob(prob, "hard", threshold=0.5, alpha_mult=0.75) == pytest.approx(0.75)
+    assert gated_eval.gate_coeff_from_prob(prob, "soft", alpha_mult=0.75) == pytest.approx(prob * 0.75)
+
+    model = DummyModel(n_layers=2, hidden_size=16)
+    attn_layers = probe_3b.get_attention_layers(model)
+    vec_blob = {
+        "directions": {(1, 0): torch.tensor([1.0] + [0.0] * 7)},
+        "raw_diff_norms": {(1, 0): 2.0},
+    }
+    steerer = gated_eval.GatedAdditiveSteerer(attn_layers, head_dim=8, num_heads=2, vectors_blob=vec_blob, head_betas=[(1, 0, 0.5)])
+    x = torch.zeros(1, 3, 16)
+    with steerer:
+        steerer.active_coeff = 0.0
+        steerer.is_prefill = True
+        y_zero = attn_layers[1][1].o_proj(x)
+        steerer.active_coeff = 0.5
+        steerer.is_prefill = True
+        y_soft = attn_layers[1][1].o_proj(x)
+    assert torch.allclose(y_zero, attn_layers[1][1].o_proj(x))
+    assert not torch.allclose(y_soft, y_zero)
