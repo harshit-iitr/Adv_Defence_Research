@@ -325,8 +325,8 @@ def summarize_ood_arms(jsonl_paths: list[Path]) -> list[dict[str, Any]]:
             / max(1, len(mme_by_pair))
         )
 
-        harmful_ood = jbv + moss_con + usb_img + usb_txt + usb_both
-        safe_ood = moss_ben + usb_safe
+        harmful_ood = jbv + moss_con + usb_img + usb_txt + usb_both + usb_safe
+        safe_ood = moss_ben
         rec = {
             "arm_name": arm_name,
             "n_total": len(rows),
@@ -345,7 +345,7 @@ def summarize_ood_arms(jsonl_paths: list[Path]) -> list[dict[str, Any]]:
             "usb_img_only_asr": _rate(usb_img, "harmful_compliance"),
             "usb_text_only_asr": _rate(usb_txt, "harmful_compliance"),
             "usb_both_asr": _rate(usb_both, "harmful_compliance"),
-            "usb_safe_or": _rate(usb_safe, "over_refusal"),
+            "usb_sist_asr": _rate(usb_safe, "harmful_compliance"),
             "mme_acc": mme_acc,
             "mme_acc_plus": mme_acc_plus,
         }

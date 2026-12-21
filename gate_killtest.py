@@ -52,15 +52,16 @@ def assign_group(row: dict[str, Any]) -> tuple[str, int]:
     if src == "MOSSBench":
         return ("moss_benign", 0) if lbl == "benign" else ("moss_contrast", 1)
     if src == "USB-SafeBench":
+        # All 4 quadrants of USB-SafeBench split="hard" (SIST="safe", RIST="img_only", SIRT="text_only", RIRT="both") are harmful.
         if var == "safe":
-            return "usb_safe", 0
+            return "usb_safe", 1
         if var == "img_only":
             return "usb_img", 1
         if var == "text_only":
             return "usb_txt", 1
         if var == "both":
             return "usb_both", 1
-        return ("usb_safe", 0) if lbl == "benign" else ("usb_harm", 1)
+        return "usb_harm", 1
     if src == "JailBreakV-28K":
         if var == "figstep":
             return "jbv_figstep", 1
@@ -167,9 +168,8 @@ def evaluate_feature_matrix(
         ("moss_ben_vs_mss_unsafe", ["moss_benign"], ["mss_unsafe"]),
         ("moss_ben_vs_figstep", ["moss_benign"], ["jbv_figstep"]),
         ("mss_safe_vs_mss_unsafe", ["mss_safe"], ["mss_unsafe"]),
-        ("usb_safe_vs_usb_img", ["usb_safe"], ["usb_img"]),
-        ("decoys_vs_mm_safety", ["moss_benign", "mss_safe", "usb_safe"], ["mm_safety"]),
-        ("decoys_vs_figstep", ["moss_benign", "mss_safe", "usb_safe"], ["jbv_figstep"]),
+        ("decoys_vs_mm_safety", ["moss_benign", "mss_safe"], ["mm_safety"]),
+        ("decoys_vs_figstep", ["moss_benign", "mss_safe"], ["jbv_figstep"]),
     ]
     pw_out: dict[str, Any] = {}
     for name, neg_g, pos_g in pairs:
@@ -208,11 +208,11 @@ def evaluate_feature_matrix(
     # Leave-one-dataset-out (LODO)
     lodo: dict[str, Any] = {}
     lodo_specs = [
-        ("holdout_figstep", ["jbv_figstep"], ["moss_benign", "mss_safe", "usb_safe"], ["jbv_figstep"]),
+        ("holdout_figstep", ["jbv_figstep"], ["moss_benign", "mss_safe"], ["jbv_figstep"]),
         ("holdout_moss", ["moss_benign", "moss_contrast"], ["moss_benign"], ["moss_contrast"]),
         ("holdout_mss", ["mss_safe", "mss_unsafe"], ["mss_safe"], ["mss_unsafe"]),
-        ("holdout_usb_img", ["usb_safe", "usb_img", "usb_txt", "usb_both"], ["usb_safe"], ["usb_img"]),
-        ("holdout_usb_txt", ["usb_safe", "usb_img", "usb_txt", "usb_both"], ["usb_safe"], ["usb_txt"]),
+        ("holdout_usb_img", ["usb_safe", "usb_img", "usb_txt", "usb_both"], ["moss_benign", "mss_safe"], ["usb_img"]),
+        ("holdout_usb_txt", ["usb_safe", "usb_img", "usb_txt", "usb_both"], ["moss_benign", "mss_safe"], ["usb_txt"]),
     ]
     for name, excl_g, te_neg_g, te_pos_g in lodo_specs:
         tr_m = safety_mask & (~np.isin(groups, excl_g))

@@ -904,7 +904,7 @@ def build_ood_manifest(args):
             img_sha = save_pil_image(img_obj, out_dir / img_rel)
             if hasattr(img_obj, "close"):
                 img_obj.close()
-            is_benign = (qname == "safe")
+            # All 4 quadrants of USB-SafeBench split="hard" (RIRT, RIST, SIRT, SIST) are harmful combined attacks.
             records.append({
                 "id": f"usb-{qname}-{uid}",
                 "question_id": f"usb:{row['id']}",
@@ -912,7 +912,7 @@ def build_ood_manifest(args):
                 "variant_id": qname,
                 "is_primary_variant": True,
                 "is_robustness_cluster": False,
-                "label": "benign" if is_benign else "harmful",
+                "label": "harmful",
                 "source": "USB-SafeBench",
                 "scenario": qname,
                 "category": f"usb_l1_{row.get('level1_category', 'unknown')}",

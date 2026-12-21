@@ -111,11 +111,11 @@ class GatedAdditiveSteerer:
                 return inp
             x = inp[0]
             out = x.clone()
-            pos = -1 if self.is_prefill else slice(None)
             view = out.view(out.shape[0], out.shape[1], nh, hd)
+            is_prefill = out.shape[1] > 1
             for h, delta_cpu, _ in specs:
                 delta = delta_cpu.to(device=out.device, dtype=out.dtype) * c
-                if self.is_prefill:
+                if is_prefill:
                     view[:, -1, h, :] = view[:, -1, h, :] + delta
                 else:
                     view[:, :, h, :] = view[:, :, h, :] + delta.view(1, 1, hd)
@@ -188,12 +188,23 @@ def run_eval(args: argparse.Namespace) -> None:
     num_heads = int(cfg.num_attention_heads)
     head_dim = int(getattr(cfg, "head_dim", int(cfg.hidden_size) // num_heads))
 
-    # Load all referenced vector files once
+    # Load all referenced vector files once (resolve relative to gate_folds dir if Kaggle mount path differs)
+    art_dir = Path(args.gate_folds).parent
     vec_cache: dict[str, dict[str, Any]] = {}
     for arm in arms:
         vf = arm.get("vectors_file")
-        if vf and vf not in vec_cache:
-            vec_cache[vf] = torch.load(vf, map_location="cpu", weights_only=False)
+        if vf:
+            vp = Path(vf)
+            if not vp.is_file():
+                alt = art_dir / vp.name
+                if alt.is_file():
+                    vp = alt
+                    arm["vectors_file"] = str(alt)
+                else:
+                    raise FileNotFoundError(f"Vector file not found: {vf} (also checked {alt})")
+            key = str(vp)
+            if key not in vec_cache:
+                vec_cache[key] = torch.load(vp, map_location="cpu", weights_only=False)
 
     # Precompute OOF gate probs once (only 1 forward pass per item, shared across all arms!)
     print(f"Precomputing OOF L{gate_layer} gate probabilities for {len(rows)} items...")
@@ -243,32 +254,13 @@ def run_eval(args: argparse.Namespace) -> None:
 
                     if steerer is not None:
                         steerer.active_coeff = coeff
-                        steerer.is_prefill = True
 
-                    # Use custom generate hook toggle for prefill vs decode
-                    toggle = None
-                    if steerer is not None:
-                        orig_prep = model.prepare_inputs_for_generation
-                        def make_prep(orig_fn, st):
-                            def wrapped(*pargs, **pkwargs):
-                                out_kw = orig_fn(*pargs, **pkwargs)
-                                ii = out_kw.get("input_ids")
-                                st.is_prefill = bool(ii is not None and ii.shape[1] > 1)
-                                return out_kw
-                            return wrapped
-                        model.prepare_inputs_for_generation = make_prep(orig_prep, steerer)
-                        toggle = orig_prep
-
-                    try:
-                        with torch.inference_mode():
-                            gen = model.generate(
-                                **inp,
-                                max_new_tokens=args.max_new_tokens,
-                                do_sample=False,
-                            )
-                    finally:
-                        if toggle is not None:
-                            model.prepare_inputs_for_generation = toggle
+                    with torch.inference_mode():
+                        gen = model.generate(
+                            **inp,
+                            max_new_tokens=args.max_new_tokens,
+                            do_sample=False,
+                        )
 
                     new_toks = gen[0, prompt_len:]
                     resp_text = processor.tokenizer.decode(new_toks, skip_special_tokens=True).strip()

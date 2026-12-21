@@ -17,6 +17,7 @@ baselines/external/
 
 # Large model activation / steering tensors (>100MB GitHub limit)
 *.pt
+*.npz
 
 # OS / Editor
 Thumbs.db

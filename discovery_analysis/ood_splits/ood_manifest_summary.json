@@ -7,8 +7,7 @@
     "JailBreakV-28K:harmful": 300,
     "MOSSBench:benign": 150,
     "MOSSBench:harmful": 100,
-    "USB-SafeBench:benign": 30,
-    "USB-SafeBench:harmful": 90,
+    "USB-SafeBench:harmful": 120,
     "MME:benign": 140
   },
   "by_source_variant": {

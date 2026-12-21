@@ -19,10 +19,13 @@
 | **Stage 5 (Sign-Targeted)** | Sign-separated `top-10` bidirectional control (`dual_defense_k10`: `-17.5%` ASR) | **Done** | [confirm_analysis/sign_scaled_report.json](confirm_analysis/sign_scaled_report.json) |
 | **Choice 1 — Phase 0** | Zero-GPU audit of `103` FDR heads, `MSSBench` norms, modality-flip mechanism | **Done** | [discovery_analysis/phase0_audit_summary.json](discovery_analysis/phase0_audit_summary.json) |
 | **Choice 1 — Phase 1** | `extract_vectors` + `push_pull_steer` in `probe_3b.py`, zero-leakage `39`-arm split | **Done** | [probe_3b.py](probe_3b.py), [confirm_probe.py](confirm_probe.py), [discovery_analysis/choice1_sweep_arms.json](discovery_analysis/choice1_sweep_arms.json) |
-| **Choice 1 — Phase 2** | `39`-arm Pareto sweep across `discovery_val` + `TextVQA:utility_val` (`289` items) | **Running (Kaggle 3× accounts)** | `07_choice1_sweep_a/`, `08_choice1_sweep_b/`, `09_choice1_sweep_c/` |
-| **Choice 1 — Phase 3** | Locked `choice1_locked_3b.json` eval on Confirmation + OOD (`FigStep`, `JailBreakV-28K`, `MOSSBench`) + Stress Tests | **Next** | Uses frozen `discovery_val` knee winner |
-| **Choice 1 — Phase 4** | Shared-protocol baselines under audited `7B` Judge (`IAR`, `Arditi`, `HCS`, `SAHs`, `Oh Defense`) | **Planned** | Same Confirmation + OOD splits |
-| **Choice 1 — Phase 5** | Cross-scale (`Qwen2.5-VL-7B-Instruct`, FP16 check) & cross-family (`LLaVA-1.5-7B`) replication | **Planned** | Refactored model-adapter hooks |
+| **Choice 1 — Phase 2** | `39`-arm Pareto sweep across `discovery_val` + `TextVQA:utility_val` (`289` items) | **Done** | [discovery_analysis/phase2_sweep_report.json](discovery_analysis/phase2_sweep_report.json) |
+| **Choice 1 — Phase 3** | Held-out Confirmation (`364`) + OOD (`810`) + `1×`/`3×` Baselines (`IAR`, `AlphaSteer`, `HCS`) | **Done** | [discovery_analysis/confirm_ood_report.json](discovery_analysis/confirm_ood_report.json), [discovery_analysis/baseline_comparison_report.json](discovery_analysis/baseline_comparison_report.json) |
+| **Two-Circuit Kill-Test (`H5`)** | Controlled AP/DLA comparison (`explicit_mmsb` vs `scene_moss` vs `scene_mss`) + pure additive `k16` eval | **Done (`H5` Killed)** | [two_circuit_test.py](two_circuit_test.py), `17_two_circuit_killtest/` |
+| **L21 Gate Kill-Test (`H6`)** | Single-pass `pos=-1` LR probes (`n=844`) + corrected `USB=harmful` CV (`0.964` AUC) & LODO (`0.800` MOSS, `0.53–0.58` `USB_img`) | **Done** | [gate_killtest.py](gate_killtest.py), `18_gate_killtest/` |
+| **Gated 16-Head Eval (`H7`)** | End-to-end 7B-judged `9`-arm gated eval (`n=287×9`, `MOSSb OR 44%→10%`, `MM 2.5%`, `Fig 0%`) + `MSS_only` (`n=62`) OOD lower bound | **Done** | [gated_eval.py](gated_eval.py), `19_gated_eval/`, `20_gated_judge/`, `21_mss_only_ood_eval/` |
+| **Next — Stage 5 (Gating Upgrades)** | Vision-only probe (text masked) + uncertainty-triggered caption fallback + HiddenDetect disagreement ensemble + Mahalanobis check | **Next** | Target `USB_img` LODO AUC `> 0.75` |
+| **Next — Stage 6 (Adaptive + Scale)** | White-box adaptive PGD attack (`ε=8/255`) + strictly nested unseen-benchmark eval + `Qwen2.5-VL-7B` & `LLaVA-1.5-7B` | **Planned** | [paper/vlm_safety_steering_paper.pdf](paper/vlm_safety_steering_paper.pdf) |
 
 ---
 

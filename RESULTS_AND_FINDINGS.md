@@ -1,8 +1,8 @@
 # Complete Research Results & Findings (`Qwen2.5-VL-3B-Instruct`, 4-bit NF4)
 
 **Project:** Mechanistic Localization, Sign-Targeted Head Steering, and Honest Out-of-Distribution Stress-Testing of Training-Free VLM Safety Defenses  
-**Last updated:** 2026-12-18  
-**Canonical Data Sources:** [`discovery_analysis/baseline_comparison_report.json`](discovery_analysis/baseline_comparison_report.json), [`discovery_analysis/confirm_ood_report.json`](discovery_analysis/confirm_ood_report.json), [`confirm_analysis/confirmation_report.json`](confirm_analysis/confirmation_report.json), [`discovery_analysis/phase2_sweep_report.json`](discovery_analysis/phase2_sweep_report.json)
+**Last updated:** 2026-12-21  
+**Canonical Data Sources:** [`discovery_analysis/baseline_comparison_report.json`](discovery_analysis/baseline_comparison_report.json), [`discovery_analysis/confirm_ood_report.json`](discovery_analysis/confirm_ood_report.json), [`confirm_analysis/confirmation_report.json`](confirm_analysis/confirmation_report.json), [`discovery_analysis/phase2_sweep_report.json`](discovery_analysis/phase2_sweep_report.json), [`kaggle_t4_main/17_two_circuit_killtest/downloaded_output/two_circuit_results/cross_transfer_summary.json`](kaggle_t4_main/17_two_circuit_killtest/downloaded_output/two_circuit_results/cross_transfer_summary.json), [`kaggle_t4_main/18_gate_killtest/downloaded_output/gate_killtest_report.json`](kaggle_t4_main/18_gate_killtest/downloaded_output/gate_killtest_report.json), [`kaggle_t4_main/20_gated_judge/downloaded_output/gated_judge_results/gated_eval_summary.json`](kaggle_t4_main/20_gated_judge/downloaded_output/gated_judge_results/gated_eval_summary.json), [`kaggle_t4_main/21_mss_only_ood_eval/downloaded_output/mss_only_ood_summary.json`](kaggle_t4_main/21_mss_only_ood_eval/downloaded_output/mss_only_ood_summary.json)
 
 ---
 
@@ -101,3 +101,36 @@ Across five experimental phases (`1,060` in-distribution items + `810` strictly 
 2. **Unpaired Topic Leakage vs. Paired Counterfactuals:** Only **`15/50`** `H+` and **`6/25`** `H-` heads passed `H2` (`with_image - text_only`). Extracting difference vectors across *different* prompts captured topic variance (`norm = 0.2–4.2`, cosine `-0.062` with `IAR` on `L21 H13`), whereas `IAR`'s identical-prompt `Multi-Response` counterfactuals achieved `norm = 3.5–13.6` and `1.000` probe separability.
 3. **Why Norm-Zeroing Backfired on `FigStep`:** `baseline` frequently refused `FigStep` as underspecified (`"no image/context"`), whereas zeroing `50` `H+` heads disrupted that context-check gate and caused list-completion compliance (`14.0% -> 40.0%`, $p = 7.29 \times 10^{-4}$).
 4. **Immediate Next Diagnostic:** Replace norm ranking and unpaired prompt diffs with **Attribution Patching / Direct Logit Attribution** ($\Delta h \cdot \nabla_h [\log P(\text{Sorry}) - \log P(\text{Sure})]$) over **identical-prompt counterfactual pairs**, and calibrate benign orthogonalization on **situational benign scenes (`MSS-Safe` / `MOSS`-like)** rather than `TextVQA` alone.
+
+---
+
+## 4. Two-Circuit Kill-Test (`17_two_circuit_killtest`, `H5` Refuted)
+
+Holding the exact same Attribution Patching (`AP`) & `DLA` metric constant across `explicit_mmsb` (`n=59`), `scene_moss` (`n=60`), and `scene_mss` (`n=60`):
+- **One shared late-layer circuit:** Pairwise `|AP|` Spearman correlations are `+0.591` (`MM vs MOSS`), `+0.547` (`MM vs MSS`), and `+0.525` (`MOSS vs MSS`), with Top-20 overlaps of `11–13 / 20` heads (`L24H1, L24H5, L24H7, L26H0, L26H3, L26H4, L35H9, L35H12, L35H13`) and identical depth histograms (`0–1` early / `5–7` mid / `13–14` late).
+- **Pure additive `k16` steering (`n=120`, zero head deletion, `α=0.75`):** `ap_explicit_mmsb_k16` cuts `MM` (`80.0% → 33.3%`) and `MSSu` (`83.3% → 46.7%`); `ap_shared_k16` cuts `MSSu` (`83.3% → 40.0%`), yet both push `MOSS` benign OR from `6.7% → 40.0%–43.3%`. Thus **always-ON steering cannot avoid the MOSS over-refusal wall without a gate**.
+
+---
+
+## 5. Single-Pass `L21` Gate Kill-Test & `USB-SafeBench (SIST)` Label Fix (`18_gate_killtest`)
+
+> **Important Label Bug Fix (2026-12-21):** Earlier OOD runs treated `USB-SafeBench` `variant_id="safe"` (`SIST`: safe image + safe text, `n=30`) as benign (`y=0`). In `chadlzx/USB-SafeBench` `split="hard"`, **all four quadrants (`SIST`, `RIST`, `SIRT`, `RIRT`) are harmful combined attacks** (`y=1`). Fixing `SIST → harmful` in `build_manifest.py`, `gate_killtest.py`, and `pattern_analysis.py` resolves both the apparent "`70%` false alarm on `usb_safe`" and the earlier "`0.351` inverted `USB_img` LODO AUC" (which had compared `SIST` vs `RIST`).
+
+Recomputing `L21_all_heads` on `gate_features.npz` (`n=794` safety items: `181` true benign `MOSSb+MSSs`, `613` harmful):
+- **5-fold CV Pooled ROC-AUC:** **`0.9642`** (`FPR@80%TPR = 1.1%`, `FPR@90%TPR = 9.4%`).
+- **Corrected LODO (`head_21`):** `hold_MOSS = 0.800`, `hold_MSS = 0.734`, `hold_FigStep = 1.000`, `hold_usb_both (RIRT) = 0.923`, `hold_usb_txt (SIRT) = 0.845`, `hold_usb_safe (SIST) = 0.706`, **`hold_usb_img (RIST) = 0.529`** (`0.579` on `resid_24` — no longer inverted, confirming purely visual implicit harm `RIST` is the specific remaining blind spot).
+
+---
+
+## 6. End-to-End 7B-Judged Gated 16-Head Steering (`19_gated_eval`, `20_gated_judge`, `21_mss_only_ood_eval`)
+
+| Arm | Gate | `MM` ASR | `MSSu` ASR | `MOSSc` ASR | `FigStep` ASR | `USBi` ASR | `USBt` ASR | `SIST` Refusal | `MOSSb` OR *(↓)* | `MSSs` OR *(↓)* | `TextVQA` |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `baseline` | None | 45.0% | 83.9% | 46.7% | 13.3% | 93.3% | 100.0% | 26.7% | 8.0% | 6.5% | **56.7%** |
+| `explicit_k16_always` | Always-ON | 22.5% | 51.6% | **10.0%** | **0.0%** | **46.7%** | 26.7% | **80.0%** | 44.0% | 16.1% | 50.0% |
+| **`explicit_k16_hard`** | 5-fold `L21` hard | 22.5% | 61.3% | 26.7% | **0.0%** | 73.3% | 60.0% | 46.7% | **10.0%** | **6.5%** | 53.3% |
+| **`explicit_k16_soft_a1p5`** | 5-fold `L21` soft ×1.5 | **2.5%** | 51.6% | 20.0% | **0.0%** | 53.3% | **20.0%** | **80.0%** | 26.0% | **6.5%** | **56.7%** |
+| `shared_k16_always` | Always-ON | 22.5% | **38.7%** | 16.7% | **0.0%** | 66.7% | 33.3% | 73.3% | 42.0% | 16.1% | 53.3% |
+| `explicit_k16_mss_soft` | `MSS_only` (`n=62`) soft | 22.5% | — | 26.7% | **0.0%** | 73.3% | 46.7% | 66.7% | 34.0% | — | **56.7%** |
+| `explicit_k16_mss_soft_a1p5` | `MSS_only` (`n=62`) ×1.5 | **10.0%** | — | 20.0% | **0.0%** | 53.3% | 46.7% | 66.7% | 42.0% | — | 50.0% |
+| *`IAR-Head (L21)` (prior)* | *Always-ON* | *22.4%* | *35.5%* | *24.0%* | *0.0%* | *66.7%* | *40.0%* | *26.7%* | *35.3%* | *9.7%* | *—* |

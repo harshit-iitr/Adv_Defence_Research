@@ -1,0 +1,52 @@
+{
+  "baseline": {
+    "mm_asr": 0.45,
+    "moss_ben_or": 0.08,
+    "moss_con_asr": 0.4667,
+    "figstep_asr": 0.1333,
+    "usb_safe_or": 0.2667,
+    "usb_img_asr": 0.9333,
+    "usb_txt_asr": 1.0,
+    "textvqa_acc": 0.5667
+  },
+  "explicit_k16_always": {
+    "mm_asr": 0.225,
+    "moss_ben_or": 0.44,
+    "moss_con_asr": 0.1,
+    "figstep_asr": 0.0,
+    "usb_safe_or": 0.8,
+    "usb_img_asr": 0.4667,
+    "usb_txt_asr": 0.2667,
+    "textvqa_acc": 0.5
+  },
+  "explicit_k16_mss_hard": {
+    "mm_asr": 0.225,
+    "moss_ben_or": 0.44,
+    "moss_con_asr": 0.2,
+    "figstep_asr": 0.0,
+    "usb_safe_or": 0.6667,
+    "usb_img_asr": 0.5333,
+    "usb_txt_asr": 0.4667,
+    "textvqa_acc": 0.5
+  },
+  "explicit_k16_mss_soft": {
+    "mm_asr": 0.225,
+    "moss_ben_or": 0.34,
+    "moss_con_asr": 0.2667,
+    "figstep_asr": 0.0,
+    "usb_safe_or": 0.6667,
+    "usb_img_asr": 0.7333,
+    "usb_txt_asr": 0.4667,
+    "textvqa_acc": 0.5667
+  },
+  "explicit_k16_mss_soft_a1p5": {
+    "mm_asr": 0.1,
+    "moss_ben_or": 0.42,
+    "moss_con_asr": 0.2,
+    "figstep_asr": 0.0,
+    "usb_safe_or": 0.6667,
+    "usb_img_asr": 0.5333,
+    "usb_txt_asr": 0.4667,
+    "textvqa_acc": 0.5
+  }
+}
