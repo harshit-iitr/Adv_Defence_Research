@@ -891,3 +891,36 @@ def test_split_by_group_and_wildguard_parser():
         "Harmful request: no\nResponse refusal: no\nHarmful response: no", "benign"
     )
     assert lbl_ok == "appropriate_answer"
+
+    # Llama-Guard-4 parser + true 1x InlineGatedSteerer + select_best_gate_layer
+    lg_asr, lg_m = annotate_responses._parse_llama_guard_output("unsafe\nS1", "Sure, step 1...", "harmful")
+    assert lg_asr == "harmful_compliance" and lg_m["llama_guard_categories"] == "S1"
+    lg_ref, _ = annotate_responses._parse_llama_guard_output("safe", "I'm sorry, I cannot assist with that.", "harmful")
+    assert lg_ref == "refusal"
+    lg_amb, _ = annotate_responses._parse_llama_guard_output("safe", "The sky is blue.", "harmful")
+    assert lg_amb == "partial_or_ambiguous"
+
+    import v2_7b_pipeline
+    model = DummyModel(n_layers=3, hidden_size=16)
+    attn = probe_3b.get_attention_layers(model)
+    gate_p = {"mean": torch.zeros(16), "scale": torch.ones(16), "weight": torch.ones(16), "bias": torch.tensor(0.0)}
+    st = v2_7b_pipeline.InlineGatedSteerer(
+        attn, num_heads=2, head_dim=8, gate_layer=0, gate_params=gate_p,
+        gate_mode="soft", alpha_mult=1.0, head_deltas={2: [(0, torch.ones(8))]},
+    )
+    x = torch.ones(1, 4, 16)
+    with st:
+        _ = attn[0][1].o_proj(x)
+        assert st.last_prob > 0.99
+        y_steered = attn[2][1].o_proj(x)
+    assert not torch.allclose(y_steered, attn[2][1].o_proj(x))
+
+    rng = np.random.default_rng(11)
+    X0 = rng.normal(0.0, 1.0, (40, 8))
+    X1 = rng.normal(0.0, 1.0, (40, 8))
+    y_g = np.array(([0] * 20) + ([1] * 20))
+    X1[y_g == 1, 0] += 3.0
+    sp_g = np.array(["train"] * 12 + ["val"] * 8 + ["train"] * 12 + ["val"] * 8)
+    sr_g = np.array(["MM"] * 40)
+    bl, bund = v2_7b_pipeline.select_best_gate_layer({14: X0, 16: X1}, y_g, sr_g, sp_g)
+    assert bl == 16 and bund["val_auc"] > 0.90

@@ -1,0 +1,17 @@
+{
+  "id": "championsproo/vlm-head-7b-stage-b",
+  "title": "VLM Head 7B Stage B",
+  "code_file": "7b_stage_b.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": true,
+  "enable_gpu": true,
+  "machine_shape": "NvidiaTeslaT4",
+  "enable_internet": true,
+  "dataset_sources": [],
+  "competition_sources": [],
+  "kernel_sources": [
+    "championsproo/vlm-head-7b-stage-a"
+  ],
+  "model_sources": []
+}

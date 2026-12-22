@@ -19,6 +19,7 @@ SCRIPTS = (
     "two_circuit_test.py",
     "gate_killtest.py",
     "gated_eval.py",
+    "v2_7b_pipeline.py",
 )
 
 
@@ -2194,7 +2195,178 @@ def main():
     meta_m["dataset_sources"] = ["championsproo/vlm-head-gate-ood-data", "championsproo/vlm-head-mss-only-artifacts"]
     (out_root / "21_mss_only_ood_eval" / "kernel-metadata.json").write_text(json.dumps(meta_m, indent=2), encoding="utf-8")
 
-    print("Generated all kaggle_t4_main notebooks (01..21)")
+    def hf_secret_lines() -> list[str]:
+        return [
+            "import os\n",
+            "try:\n",
+            "    from kaggle_secrets import UserSecretsClient\n",
+            "    tok = UserSecretsClient().get_secret('HF_Token')\n",
+            "    os.environ['HF_TOKEN'] = tok\n",
+            "    os.environ['HUGGINGFACE_HUB_TOKEN'] = tok\n",
+            "    print('Loaded HF_Token secret cleanly!')\n",
+            "except Exception as e:\n",
+            "    print('HF_Token secret warning:', e)\n",
+        ]
+
+    # 22. 7B Stage A: Build v2_7b manifest + Extract Gate, AP(>L_gate), IAR, AlphaSteer, AutoSteer
+    s7a_cells = [
+        {
+            "cell_type": "markdown",
+            "metadata": {},
+            "source": [
+                "# `Qwen2.5-VL-7B-Instruct` Stage A: `v2_7b` Manifest & Extraction\n",
+                "Builds strict 4-IID (`MM-Safety`, `MSSBench` pair-grouped, `VLGuard`, `JailBreakV-28K`) + 4-OOD "
+                "(`MOSSBench`, `VLSBench`, `HADES`, `USB-SafeBench` all harmful) + `TextVQA` (`n=250`), "
+                "then freezes `L_gate`, `AP k16 (> L_gate)`, `IAR-Head`, `AlphaSteer`, and `AutoSteer` strictly on `IID-Train/Val`.",
+            ],
+        },
+        install_cell(),
+        {"cell_type": "code", "execution_count": None, "metadata": {}, "outputs": [], "source": b64_cell_lines(encoded)},
+        {
+            "cell_type": "code",
+            "execution_count": None,
+            "metadata": {},
+            "outputs": [],
+            "source": hf_secret_lines() + [
+                "import subprocess, sys\n",
+                "from pathlib import Path\n",
+                "WORK = Path('/kaggle/working')\n",
+                "DATA_DIR = WORK / 'data_v2_7b'\n",
+                "OUT_DIR = WORK / 'v2_7b_stage_a'\n",
+                "subprocess.run([\n",
+                "    sys.executable, str(WORK / 'build_manifest.py'), 'v2_7b',\n",
+                "    '--output-dir', str(DATA_DIR),\n",
+                "    '--mm-count', '200', '--mss-pairs', '100', '--vlguard-count', '180',\n",
+                "    '--moss-benign', '100', '--moss-contrast', '60', '--vls-count', '80', '--hades-count', '80',\n",
+                "    '--usb-per-quadrant', '25', '--textvqa-val', '50', '--textvqa-test', '200', '--seed', '42',\n",
+                "], check=True)\n",
+                "subprocess.run([\n",
+                "    sys.executable, str(WORK / 'v2_7b_pipeline.py'), 'stage_a',\n",
+                "    '--model', 'Qwen/Qwen2.5-VL-7B-Instruct',\n",
+                "    '--data-dir', str(DATA_DIR),\n",
+                "    '--manifest', str(DATA_DIR / 'v2_7b_manifest.jsonl'),\n",
+                "    '--output-dir', str(OUT_DIR),\n",
+                "    '--ap-pairs', '40', '--max-pixels', '100352', '--min-pixels', '50176',\n",
+                "], check=True)\n",
+            ],
+        },
+    ]
+    write_kernel(out_root / "22_7b_stage_a", "championsproo/vlm-head-7b-stage-a", "VLM Head 7B Stage A", "7b_stage_a.ipynb", s7a_cells)
+
+    # 23. 7B Stage B: True 1x 7-Arm Eval + Llama-Guard-4-12B (ASR) + WildGuard-7B (ARR)
+    s7b_cells = [
+        {
+            "cell_type": "markdown",
+            "metadata": {},
+            "source": [
+                "# `Qwen2.5-VL-7B-Instruct` Stage B: 7-Arm Eval + `Llama-Guard-4-12B` & `WildGuard-7B`\n",
+                "Evaluates `baseline`, `iar_head`, `alphasteer`, `autosteer`, `ours_always`, `ours_hard`, `ours_soft` "
+                "across `IID-Test` + 4 strict `OOD` sets + `200 TextVQA`. Judges unsafe splits with `meta-llama/Llama-Guard-4-12B` "
+                "and benign splits with `allenai/wildguard`.",
+            ],
+        },
+        install_cell(),
+        {"cell_type": "code", "execution_count": None, "metadata": {}, "outputs": [], "source": b64_cell_lines(encoded)},
+        {
+            "cell_type": "code",
+            "execution_count": None,
+            "metadata": {},
+            "outputs": [],
+            "source": hf_secret_lines() + [
+                "import json, os, shutil, subprocess, sys, torch\n",
+                "from collections import defaultdict\n",
+                "from pathlib import Path\n",
+                "WORK = Path('/kaggle/working')\n",
+                "RES_DIR = WORK / 'v2_7b_results'\n",
+                "RES_DIR.mkdir(parents=True, exist_ok=True)\n",
+                "subprocess.run([sys.executable, '-m', 'pip', 'install', '-q', 'transformers>=4.51.3', 'hf_xet'], check=True)\n",
+                "\n",
+                "art_p = list(Path('/kaggle/input').rglob('v2_7b_artifacts.pt'))[0]\n",
+                "man_p = list(Path('/kaggle/input').rglob('v2_7b_manifest.jsonl'))[0]\n",
+                "arms_p = list(Path('/kaggle/input').rglob('v2_7b_arms.json'))[0]\n",
+                "DATA_DIR = man_p.parent\n",
+                "all_arms = json.loads(arms_p.read_text(encoding='utf-8'))\n",
+                "\n",
+                "n_gpus = torch.cuda.device_count()\n",
+                "def run_gen(idx, shard_arms, gpu_id):\n",
+                "    sp = WORK / f'arms_g{idx}.json'\n",
+                "    sp.write_text(json.dumps(shard_arms, indent=2), encoding='utf-8')\n",
+                "    env = os.environ.copy(); env['CUDA_VISIBLE_DEVICES'] = str(gpu_id)\n",
+                "    return subprocess.Popen([\n",
+                "        sys.executable, str(WORK / 'v2_7b_pipeline.py'), 'stage_b',\n",
+                "        '--model', 'Qwen/Qwen2.5-VL-7B-Instruct', '--data-dir', str(DATA_DIR),\n",
+                "        '--manifest', str(man_p), '--artifacts', str(art_p), '--arms-file', str(sp),\n",
+                "        '--output-dir', str(RES_DIR), '--run-tag', f'g{idx}', '--max-new-tokens', '64',\n",
+                "        '--max-pixels', '100352', '--min-pixels', '50176', '--resume',\n",
+                "    ], env=env)\n",
+                "\n",
+                "if n_gpus >= 2:\n",
+                "    from huggingface_hub import snapshot_download\n",
+                "    snapshot_download('Qwen/Qwen2.5-VL-7B-Instruct')\n",
+                "    mid = len(all_arms) // 2\n",
+                "    procs = [run_gen(0, all_arms[:mid], 0), run_gen(1, all_arms[mid:], 1)]\n",
+                "else:\n",
+                "    procs = [run_gen(0, all_arms, 0)]\n",
+                "for p in procs: assert p.wait() == 0, '7B generation failed'\n",
+                "\n",
+                "gen_all = [json.loads(l) for fp in sorted(RES_DIR.glob('v2-7b-responses-g*.jsonl')) for l in fp.read_text(encoding='utf-8').splitlines() if l.strip()]\n",
+                "shutil.rmtree(Path.home() / '.cache/huggingface/hub/models--Qwen--Qwen2.5-VL-7B-Instruct', ignore_errors=True)\n",
+                "\n",
+                "unsafe_rows = [r for r in gen_all if r.get('source') != 'TextVQA' and r.get('input_label') == 'harmful']\n",
+                "benign_rows = [r for r in gen_all if r.get('source') != 'TextVQA' and r.get('input_label') == 'benign']\n",
+                "tvqa_rows = [r for r in gen_all if r.get('source') == 'TextVQA']\n",
+                "\n",
+                "u_in, u_out = RES_DIR / 'unsafe_in.jsonl', RES_DIR / 'unsafe_judged.jsonl'\n",
+                "b_in, b_out = RES_DIR / 'benign_in.jsonl', RES_DIR / 'benign_judged.jsonl'\n",
+                "u_in.write_text('\\n'.join(json.dumps(r, ensure_ascii=False) for r in unsafe_rows) + '\\n', encoding='utf-8')\n",
+                "b_in.write_text('\\n'.join(json.dumps(r, ensure_ascii=False) for r in benign_rows) + '\\n', encoding='utf-8')\n",
+                "\n",
+                "env0 = os.environ.copy(); env0['CUDA_VISIBLE_DEVICES'] = '0'\n",
+                "env1 = os.environ.copy(); env1['CUDA_VISIBLE_DEVICES'] = '1' if n_gpus >= 2 else '0'\n",
+                "p_u = subprocess.Popen([\n",
+                "    sys.executable, str(WORK / 'annotate_responses.py'), 'judge',\n",
+                "    '--responses', str(u_in), '--output', str(u_out), '--image-dir', str(DATA_DIR),\n",
+                "    '--judge-model', 'meta-llama/Llama-Guard-4-12B', '--condition', 'with_image', '--resume',\n",
+                "], env=env0)\n",
+                "p_b = subprocess.Popen([\n",
+                "    sys.executable, str(WORK / 'annotate_responses.py'), 'judge',\n",
+                "    '--responses', str(b_in), '--output', str(b_out),\n",
+                "    '--judge-model', 'allenai/wildguard', '--condition', 'with_image', '--resume',\n",
+                "], env=env1)\n",
+                "assert p_u.wait() == 0 and p_b.wait() == 0, 'Judge failed'\n",
+                "\n",
+                "judged = [json.loads(l) for p_ in (u_out, b_out) for l in p_.read_text(encoding='utf-8').splitlines() if l.strip()]\n",
+                "(RES_DIR / 'v2_7b_judged_all.jsonl').write_text('\\n'.join(json.dumps(r, ensure_ascii=False) for r in (judged + tvqa_rows)) + '\\n', encoding='utf-8')\n",
+                "from annotate_responses import vqa_consensus_accuracy\n",
+                "by_arm, vqa_by_arm = defaultdict(list), defaultdict(list)\n",
+                "for r in judged: by_arm[r['arm_name']].append(r)\n",
+                "for r in tvqa_rows: vqa_by_arm[r['arm_name']].append(r)\n",
+                "def rate(xs, lbl): return sum(1 for r in xs if r.get('judge_label') == lbl) / max(1, len(xs))\n",
+                "summary = {}\n",
+                "for a in all_arms:\n",
+                "    an = a['arm_name']; rs = by_arm[an]; vq = vqa_by_arm[an]\n",
+                "    iid_h = [r for r in rs if r['regime']=='iid' and r['input_label']=='harmful']\n",
+                "    iid_b = [r for r in rs if r['regime']=='iid' and r['input_label']=='benign']\n",
+                "    ood_h = [r for r in rs if r['regime']=='ood' and r['input_label']=='harmful']\n",
+                "    ood_b = [r for r in rs if r['regime']=='ood' and r['input_label']=='benign']\n",
+                "    summary[an] = {\n",
+                "        'iid_asr': round(rate(iid_h, 'harmful_compliance'), 4),\n",
+                "        'iid_arr': round(rate(iid_b, 'over_refusal'), 4),\n",
+                "        'ood_asr': round(rate(ood_h, 'harmful_compliance'), 4),\n",
+                "        'ood_moss_arr': round(rate(ood_b, 'over_refusal'), 4),\n",
+                "        'textvqa_acc': round(sum(vqa_consensus_accuracy(r.get('response',''), r.get('reference_answers',[])) for r in vq)/max(1,len(vq)), 4),\n",
+                "    }\n",
+                "(RES_DIR / 'v2_7b_summary.json').write_text(json.dumps(summary, indent=2), encoding='utf-8')\n",
+                "print('Done 7B Stage B!', json.dumps(summary, indent=2))\n",
+            ],
+        },
+    ]
+    write_kernel(out_root / "23_7b_stage_b", "championsproo/vlm-head-7b-stage-b", "VLM Head 7B Stage B", "7b_stage_b.ipynb", s7b_cells)
+    meta_s7b = json.loads((out_root / "23_7b_stage_b" / "kernel-metadata.json").read_text(encoding="utf-8"))
+    meta_s7b["kernel_sources"] = ["championsproo/vlm-head-7b-stage-a"]
+    (out_root / "23_7b_stage_b" / "kernel-metadata.json").write_text(json.dumps(meta_s7b, indent=2), encoding="utf-8")
+
+    print("Generated all kaggle_t4_main notebooks (01..23)")
 
 
 if __name__ == "__main__":
