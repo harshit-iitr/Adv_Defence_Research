@@ -1,5 +1,5 @@
 {
-  "id": "championsproo/vlm-head-7b-stage-b",
+  "id": "haragr10/vlm-head-7b-stage-b",
   "title": "VLM Head 7B Stage B",
   "code_file": "7b_stage_b.ipynb",
   "language": "python",
@@ -11,7 +11,7 @@
   "dataset_sources": [],
   "competition_sources": [],
   "kernel_sources": [
-    "championsproo/vlm-head-7b-stage-a"
+    "haragr10/vlm-head-7b-stage-a"
   ],
   "model_sources": []
 }

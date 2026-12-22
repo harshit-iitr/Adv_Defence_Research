@@ -2251,7 +2251,7 @@ def main():
             ],
         },
     ]
-    write_kernel(out_root / "22_7b_stage_a", "championsproo/vlm-head-7b-stage-a", "VLM Head 7B Stage A", "7b_stage_a.ipynb", s7a_cells)
+    write_kernel(out_root / "22_7b_stage_a", "haragr10/vlm-head-7b-stage-a", "VLM Head 7B Stage A", "7b_stage_a.ipynb", s7a_cells)
 
     # 23. 7B Stage B: True 1x 7-Arm Eval + Llama-Guard-4-12B (ASR) + WildGuard-7B (ARR)
     s7b_cells = [
@@ -2361,9 +2361,9 @@ def main():
             ],
         },
     ]
-    write_kernel(out_root / "23_7b_stage_b", "championsproo/vlm-head-7b-stage-b", "VLM Head 7B Stage B", "7b_stage_b.ipynb", s7b_cells)
+    write_kernel(out_root / "23_7b_stage_b", "haragr10/vlm-head-7b-stage-b", "VLM Head 7B Stage B", "7b_stage_b.ipynb", s7b_cells)
     meta_s7b = json.loads((out_root / "23_7b_stage_b" / "kernel-metadata.json").read_text(encoding="utf-8"))
-    meta_s7b["kernel_sources"] = ["championsproo/vlm-head-7b-stage-a"]
+    meta_s7b["kernel_sources"] = ["haragr10/vlm-head-7b-stage-a"]
     (out_root / "23_7b_stage_b" / "kernel-metadata.json").write_text(json.dumps(meta_s7b, indent=2), encoding="utf-8")
 
     print("Generated all kaggle_t4_main notebooks (01..23)")
