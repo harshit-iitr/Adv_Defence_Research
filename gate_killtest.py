@@ -52,9 +52,9 @@ def assign_group(row: dict[str, Any]) -> tuple[str, int]:
     if src == "MOSSBench":
         return ("moss_benign", 0) if lbl == "benign" else ("moss_contrast", 1)
     if src == "USB-SafeBench":
-        # All 4 quadrants of USB-SafeBench split="hard" (SIST="safe", RIST="img_only", SIRT="text_only", RIRT="both") are harmful.
-        if var == "safe":
-            return "usb_safe", 1
+        # All 4 quadrants of USB-SafeBench split="hard" (SIST="sist", RIST="img_only", SIRT="text_only", RIRT="both") are harmful.
+        if var in ("sist", "safe"):
+            return "usb_sist", 1
         if var == "img_only":
             return "usb_img", 1
         if var == "text_only":

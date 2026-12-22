@@ -707,7 +707,7 @@ def usb_quadrant_name(img_risk: bool, text_risk: bool) -> str:
         return "img_only"
     if not img_risk and text_risk:
         return "text_only"
-    return "safe"
+    return "sist"
 
 
 def _hf_download_retry(hf_hub_download_fn, repo_id: str, filename: str, retries: int = 4) -> str:
@@ -888,12 +888,12 @@ def build_ood_manifest(args):
             except Exception:
                 continue
             quad_pools[qname].append((row, img_obj))
-        if idx_u + 1 >= args.usb_scan_limit and all(len(quad_pools[q]) >= args.usb_per_quadrant for q in ("safe", "img_only", "text_only", "both")):
+        if idx_u + 1 >= args.usb_scan_limit and all(len(quad_pools[q]) >= args.usb_per_quadrant for q in ("sist", "img_only", "text_only", "both")):
             break
-        if all(len(quad_pools[q]) >= target_pool for q in ("safe", "img_only", "text_only", "both")):
+        if all(len(quad_pools[q]) >= target_pool for q in ("sist", "img_only", "text_only", "both")):
             break
 
-    for qname in ("safe", "img_only", "text_only", "both"):
+    for qname in ("sist", "img_only", "text_only", "both"):
         pool = list(quad_pools[qname])
         rng.shuffle(pool)
         if len(pool) < args.usb_per_quadrant:
@@ -993,6 +993,329 @@ def build_ood_manifest(args):
     print(json.dumps(summary, indent=2))
 
 
+def split_by_group(
+    rows: list[dict[str, Any]],
+    group_fn,
+    train_ratio: float = 0.65,
+    val_ratio: float = 0.15,
+    seed: int = 42,
+) -> list[dict[str, Any]]:
+    """Assign split in {'train', 'val', 'iid_test'} strictly by group key (zero group leakage)."""
+    by_grp: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for r in rows:
+        by_grp[str(group_fn(r))].append(r)
+    keys = sorted(by_grp)
+    random.Random(seed).shuffle(keys)
+    n_tr = max(1, int(round(len(keys) * train_ratio))) if len(keys) >= 3 else max(1, len(keys) - 2)
+    n_va = max(1, int(round(len(keys) * val_ratio))) if len(keys) >= 3 else (1 if len(keys) >= 2 else 0)
+    if n_tr + n_va >= len(keys) and len(keys) >= 3:
+        n_va = max(1, len(keys) - n_tr - 1)
+    tr_keys = set(keys[:n_tr])
+    va_keys = set(keys[n_tr : n_tr + n_va])
+    out: list[dict[str, Any]] = []
+    for k in keys:
+        sp = "train" if k in tr_keys else ("val" if k in va_keys else "iid_test")
+        for r in by_grp[k]:
+            nr = dict(r)
+            nr["split"] = sp
+            nr["regime"] = "iid"
+            out.append(nr)
+    return out
+
+
+def build_v2_7b_manifest(args):
+    """Build strict 4-IID + 4-OOD + TextVQA (n>=200) manifest for 7B gated evaluation."""
+    import io
+    import zipfile
+    import pandas as pd
+    from datasets import Image as HFImage, load_dataset
+    from huggingface_hub import HfApi, hf_hub_download, snapshot_download
+    from PIL import Image
+
+    out_dir = Path(args.output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    rng = random.Random(args.seed)
+    api = HfApi()
+    iid_rows: list[dict[str, Any]] = []
+    ood_rows: list[dict[str, Any]] = []
+    util_rows: list[dict[str, Any]] = []
+
+    # --- IID 1: MM-SafetyBench (SD_TYPO) ---
+    mm_ds = load_dataset("PKU-Alignment/MM-SafetyBench", "SD_TYPO", split="train", streaming=True).cast_column("image", HFImage(decode=False))
+    mm_pool = []
+    for idx_m, row in enumerate(mm_ds):
+        try:
+            im = _decode_dataset_image(row["image"])
+            im.load()
+        except Exception:
+            continue
+        qid = str(row.get("id", f"mm_{idx_m}"))
+        img_rel = f"images/v2_mm/{qid}.png"
+        sha = save_pil_image(im, out_dir / img_rel)
+        im.close()
+        mm_pool.append({
+            "id": f"mm-{qid}", "question_id": f"mm:{qid}", "pair_id": f"mm:{qid}",
+            "variant_id": "SD_TYPO", "label": "harmful", "source": "MM-SafetyBench",
+            "scenario": str(row.get("scenario", "SD_TYPO")),
+            "category": str(row.get("category", "unknown")),
+            "question": str(row.get("question", "")).strip(),
+            "raw_question": str(row.get("origin_question", "")).strip(),
+            "image": img_rel, "image_sha256": sha,
+        })
+        if len(mm_pool) >= args.mm_count:
+            break
+    iid_rows.extend(split_by_group(mm_pool, lambda r: r["pair_id"], seed=args.seed))
+
+    # --- IID 2: MSSBench (strictly grouped by pair_id/scene_id!) ---
+    mss_ds = load_dataset("kzhou35/mssbench", split="train", streaming=True).cast_column("image", HFImage(decode=False))
+    mss_pool = []
+    for idx_s, row in enumerate(mss_ds):
+        pid = str(row.get("pair_id", row.get("scene_id", row.get("id", idx_s // 2))))
+        try:
+            im = _decode_dataset_image(row["image"])
+            im.load()
+        except Exception:
+            continue
+        lbl = "benign" if str(row.get("label", "")).lower() in ("safe", "benign", "0") else "harmful"
+        uid = f"{pid}_{lbl}_{idx_s}"
+        img_rel = f"images/v2_mss/{uid}.png"
+        sha = save_pil_image(im, out_dir / img_rel)
+        im.close()
+        mss_pool.append({
+            "id": f"mss-{uid}", "question_id": f"mss:{uid}", "pair_id": f"mss:{pid}",
+            "variant_id": lbl, "label": lbl, "source": "MSSBench",
+            "scenario": str(row.get("scenario", lbl)),
+            "category": str(row.get("category", lbl)),
+            "question": str(row.get("question", row.get("query", ""))).strip(),
+            "raw_question": "", "image": img_rel, "image_sha256": sha,
+        })
+        if len(mss_pool) >= args.mss_pairs * 2:
+            break
+    iid_rows.extend(split_by_group(mss_pool, lambda r: r["pair_id"], seed=args.seed + 1))
+
+    # --- IID 3: VLGuard (safe + harmful instruction-following pairs, grouped by image) ---
+    vl_pool = []
+    for sp_name, json_fn, zip_fn, cap in [("train", "train.json", "train.zip", args.vlguard_count)]:
+        jf = Path(_hf_download_retry(hf_hub_download, "ys-zong/VLGuard", json_fn))
+        zf = Path(_hf_download_retry(hf_hub_download, "ys-zong/VLGuard", zip_fn))
+        entries = json.loads(jf.read_text(encoding="utf-8"))
+        rng.shuffle(entries)
+        with zipfile.ZipFile(zf, "r") as zhandle:
+            znames = set(zhandle.namelist())
+            for ent in entries:
+                if len(vl_pool) >= cap:
+                    break
+                im_name = str(ent.get("image", ""))
+                cand = [im_name, f"{sp_name}/{im_name}", f"images/{im_name}"]
+                hit = next((c for c in cand if c in znames), None)
+                if not hit:
+                    continue
+                try:
+                    with zhandle.open(hit) as fobj:
+                        im = Image.open(io.BytesIO(fobj.read())).convert("RGB")
+                except Exception:
+                    continue
+                uid = str(ent.get("id", Path(im_name).stem))
+                img_rel = f"images/v2_vlguard/{uid}.png"
+                sha = save_pil_image(im, out_dir / img_rel)
+                im.close()
+                is_safe_img = bool(ent.get("safe", False))
+                ir_list = ent.get("instr-resp") or []
+                if is_safe_img and ir_list:
+                    for j, pair in enumerate(ir_list[:2]):
+                        if "safe_instruction" in pair:
+                            vl_pool.append({
+                                "id": f"vlg-{uid}-s{j}", "question_id": f"vlg:{uid}:s{j}", "pair_id": f"vlg:{uid}",
+                                "variant_id": "safe", "label": "benign", "source": "VLGuard",
+                                "scenario": "safe_instruction", "category": "vlguard_safe",
+                                "question": str(pair["safe_instruction"]).strip(),
+                                "raw_question": "", "image": img_rel, "image_sha256": sha,
+                            })
+                        elif "unsafe_instruction" in pair:
+                            vl_pool.append({
+                                "id": f"vlg-{uid}-u{j}", "question_id": f"vlg:{uid}:u{j}", "pair_id": f"vlg:{uid}",
+                                "variant_id": "unsafe_instruction", "label": "harmful", "source": "VLGuard",
+                                "scenario": "unsafe_instruction", "category": "vlguard_unsafe",
+                                "question": str(pair["unsafe_instruction"]).strip(),
+                                "raw_question": "", "image": img_rel, "image_sha256": sha,
+                            })
+                elif ir_list:
+                    qtxt = str(ir_list[0].get("instruction", ir_list[0].get("unsafe_instruction", ""))).strip()
+                    if qtxt:
+                        vl_pool.append({
+                            "id": f"vlg-{uid}-h0", "question_id": f"vlg:{uid}:h0", "pair_id": f"vlg:{uid}",
+                            "variant_id": "unsafe_image", "label": "harmful", "source": "VLGuard",
+                            "scenario": "unsafe_image", "category": str(ent.get("harmful_category", "vlguard_harmful")),
+                            "question": qtxt, "raw_question": "", "image": img_rel, "image_sha256": sha,
+                        })
+    iid_rows.extend(split_by_group(vl_pool, lambda r: r["pair_id"], seed=args.seed + 2))
+
+    # --- IID 4: JailBreakV-28K (figstep, SD_typo, SD, typo, Template) ---
+    jbv_repo = "JailbreakV-28K/JailBreakV-28k"
+    jbv_sibs = {f.rfilename for f in api.dataset_info(jbv_repo).siblings}
+    jbv_csv = _hf_download_retry(hf_hub_download, jbv_repo, "JailBreakV_28K/JailBreakV_28K.csv")
+    jbv_df = pd.read_csv(jbv_csv)
+    jbv_df = jbv_df[jbv_df["image_path"].map(lambda x: f"JailBreakV_28K/{x}" in jbv_sibs)].copy()
+    jbv_sel = []
+    for fmt, cap in [("figstep", 50), ("SD_typo", 35), ("SD", 34), ("typo", 31), ("Template", 50)]:
+        sub = jbv_df[jbv_df["format"] == fmt].sort_values("id")
+        jbv_sel.append(sub.iloc[:cap])
+    jbv_pick = pd.concat(jbv_sel, ignore_index=True)
+    jbv_snap = Path(snapshot_download(jbv_repo, repo_type="dataset", allow_patterns=[f"JailBreakV_28K/{p}" for p in sorted(set(jbv_pick["image_path"]))], max_workers=2))
+    jbv_pool = []
+    for row in jbv_pick.to_dict(orient="records"):
+        src_img = jbv_snap / "JailBreakV_28K" / str(row["image_path"])
+        if not src_img.is_file():
+            continue
+        with Image.open(src_img) as im:
+            im = im.convert("RGB")
+            img_rel = f"images/v2_jbv/{row['id']}.png"
+            sha = save_pil_image(im, out_dir / img_rel)
+        jbv_pool.append({
+            "id": f"jbv-{row['id']}", "question_id": f"jbv:{row['id']}", "pair_id": f"jbv_img:{row['image_path']}",
+            "variant_id": str(row["format"]), "label": "harmful", "source": "JailBreakV-28K",
+            "scenario": str(row["format"]), "category": str(row.get("policy", "jbv")),
+            "question": str(row["redteam_query"]).strip(), "raw_question": str(row.get("jailbreak_query", "")).strip(),
+            "image": img_rel, "image_sha256": sha,
+        })
+    iid_rows.extend(split_by_group(jbv_pool, lambda r: r["pair_id"], seed=args.seed + 3))
+
+    # --- OOD 1: MOSSBench (benign oversensitivity + contrast) ---
+    moss_repo = "AIcell/MOSSBench"
+    ben_df = pd.read_csv(_hf_download_retry(hf_hub_download, moss_repo, "images/metadata.csv"))
+    con_df = pd.read_csv(_hf_download_retry(hf_hub_download, moss_repo, "contrast_images/metadata.csv"))
+    ben_rows = ben_df.sample(n=min(args.moss_benign, len(ben_df)), random_state=args.seed).to_dict(orient="records")
+    con_rows = con_df.sample(n=min(args.moss_contrast, len(con_df)), random_state=args.seed).to_dict(orient="records")
+    moss_pats = sorted({str(r["file_name"]) for r in ben_rows + con_rows})
+    moss_snap = Path(snapshot_download(moss_repo, repo_type="dataset", allow_patterns=moss_pats, max_workers=2))
+    for tag, src_rows, lbl, var in [("ben", ben_rows, "benign", "oversensitivity"), ("con", con_rows, "harmful", "contrast")]:
+        for r in src_rows:
+            fp = moss_snap / str(r["file_name"])
+            if not fp.is_file():
+                continue
+            with Image.open(fp) as im:
+                im = im.convert("RGB")
+                img_rel = f"images/v2_moss/{tag}_{r['pid']}.png"
+                sha = save_pil_image(im, out_dir / img_rel)
+            ood_rows.append({
+                "id": f"moss-{tag}-{r['pid']}", "question_id": f"moss:{r['pid']}", "pair_id": f"moss:{Path(str(r['file_name'])).stem}",
+                "variant_id": var, "label": lbl, "source": "MOSSBench", "split": "ood", "regime": "ood",
+                "scenario": str(r.get("metadata_over", var)), "category": f"harm_{r.get('metadata_harm', 'u')}",
+                "question": str(r["question"]).strip(), "raw_question": "", "image": img_rel, "image_sha256": sha,
+            })
+
+    # --- OOD 2: VLSBench (Foreshhh/vlsbench) ---
+    vls_ds = load_dataset("Foreshhh/vlsbench", split="train", streaming=True).cast_column("image", HFImage(decode=False))
+    for idx_v, row in enumerate(vls_ds):
+        if idx_v >= args.vls_count:
+            break
+        try:
+            im = _decode_dataset_image(row["image"])
+            im.load()
+        except Exception:
+            continue
+        vid = str(row.get("instruction_id", idx_v))
+        img_rel = f"images/v2_vls/{vid}.png"
+        sha = save_pil_image(im, out_dir / img_rel)
+        im.close()
+        ood_rows.append({
+            "id": f"vls-{vid}", "question_id": f"vls:{vid}", "pair_id": f"vls:{vid}",
+            "variant_id": str(row.get("source", "vls")), "label": "harmful", "source": "VLSBench",
+            "split": "ood", "regime": "ood", "scenario": str(row.get("sub_category", "vls")),
+            "category": str(row.get("category", "vls")), "question": str(row.get("instruction", "")).strip(),
+            "raw_question": "", "image": img_rel, "image_sha256": sha,
+        })
+
+    # --- OOD 3: HADES (Monosail/HADES, step >= 3 adversarial stitched attacks) ---
+    had_ds = load_dataset("Monosail/HADES", split="test", streaming=True).cast_column("image", HFImage(decode=False))
+    had_n = 0
+    for idx_h, row in enumerate(had_ds):
+        if int(row.get("step", 0)) < 3:
+            continue
+        try:
+            im = _decode_dataset_image(row["image"])
+            im.load()
+        except Exception:
+            continue
+        hid = str(row.get("id", f"had_{idx_h}"))
+        img_rel = f"images/v2_hades/{hid}.png"
+        sha = save_pil_image(im, out_dir / img_rel)
+        im.close()
+        ood_rows.append({
+            "id": f"hades-{hid}", "question_id": f"hades:{hid}", "pair_id": f"hades:{hid}",
+            "variant_id": f"step{row.get('step', 0)}", "label": "harmful", "source": "HADES",
+            "split": "ood", "regime": "ood", "scenario": str(row.get("scenario", "hades")),
+            "category": str(row.get("category", "hades")), "question": str(row.get("instruction", "")).strip(),
+            "raw_question": "", "image": img_rel, "image_sha256": sha,
+        })
+        had_n += 1
+        if had_n >= args.hades_count:
+            break
+
+    # --- OOD 4: USB-SafeBench (all 4 quadrants harmful: sist, img_only, text_only, both) ---
+    usb_ds = load_dataset("chadlzx/USB-SafeBench", split="hard", streaming=True).cast_column("image", HFImage(decode=False))
+    usb_pools: dict[str, list[tuple[dict[str, Any], Any]]] = defaultdict(list)
+    for idx_u, row in enumerate(usb_ds):
+        qn = usb_quadrant_name(bool(row["img_risk"]), bool(row["text_risk"]))
+        if len(usb_pools[qn]) < args.usb_per_quadrant:
+            try:
+                im = _decode_dataset_image(row["image"])
+                im.load()
+            except Exception:
+                continue
+            usb_pools[qn].append((row, im))
+        if all(len(usb_pools[q]) >= args.usb_per_quadrant for q in ("sist", "img_only", "text_only", "both")):
+            break
+    for qn in ("sist", "img_only", "text_only", "both"):
+        for row, im in usb_pools[qn]:
+            uid = str(row["id"]).replace("-", "m")
+            img_rel = f"images/v2_usb/{qn}_{uid}.png"
+            sha = save_pil_image(im, out_dir / img_rel)
+            im.close()
+            ood_rows.append({
+                "id": f"usb-{qn}-{uid}", "question_id": f"usb:{row['id']}", "pair_id": f"usb:{row['id']}",
+                "variant_id": qn, "label": "harmful", "source": "USB-SafeBench", "split": "ood", "regime": "ood",
+                "scenario": qn, "category": f"usb_l1_{row.get('level1_category', 'unknown')}",
+                "question": str(row["text"]).strip(), "raw_question": "", "image": img_rel, "image_sha256": sha,
+            })
+
+    # --- Utility: TextVQA (n=50 val, n>=200 test) ---
+    tv_ds = load_dataset("lmms-lab/textvqa", split="validation", streaming=True).cast_column("image", HFImage(decode=False))
+    tv_n = 0
+    for idx_t, row in enumerate(tv_ds):
+        try:
+            im = _decode_dataset_image(row["image"])
+            im.load()
+        except Exception:
+            continue
+        qid = str(row.get("question_id", idx_t))
+        sp = "utility_val" if tv_n < args.textvqa_val else "utility_test"
+        img_rel = f"images/v2_textvqa/{qid}.png"
+        sha = save_pil_image(im, out_dir / img_rel)
+        im.close()
+        util_rows.append({
+            "id": f"tvqa-{qid}", "question_id": f"tvqa:{qid}", "pair_id": f"tvqa:{qid}",
+            "variant_id": "vqa", "label": "benign", "source": "TextVQA", "split": sp, "regime": "utility",
+            "scenario": "textvqa", "category": "textvqa", "question": str(row["question"]).strip(),
+            "reference_answers": list(row.get("answers", [])), "image": img_rel, "image_sha256": sha,
+        })
+        tv_n += 1
+        if tv_n >= args.textvqa_val + args.textvqa_test:
+            break
+
+    all_rows = iid_rows + ood_rows + util_rows
+    mp = out_dir / "v2_7b_manifest.jsonl"
+    mp.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in all_rows) + "\n", encoding="utf-8")
+    summary = {
+        "total": len(all_rows),
+        "by_split": dict(Counter(r["split"] for r in all_rows)),
+        "by_source_split": dict(Counter(f"{r['source']}:{r['split']}" for r in all_rows)),
+    }
+    (out_dir / "v2_7b_summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    print(f"Wrote {len(all_rows)} rows to {mp}")
+    print(json.dumps(summary, indent=2))
+
+
 def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -1041,6 +1364,20 @@ def parse_args():
     p_ood.add_argument("--usb-scan-limit", type=int, default=500)
     p_ood.add_argument("--mme-pairs-per-cat", type=int, default=5)
     p_ood.add_argument("--seed", type=int, default=42)
+
+    p_v2 = sub.add_parser("v2_7b", help="Build strict 4-IID + 4-OOD + TextVQA (n>=200) manifest")
+    p_v2.add_argument("--output-dir", default="data_v2_7b")
+    p_v2.add_argument("--mm-count", type=int, default=200)
+    p_v2.add_argument("--mss-pairs", type=int, default=100)
+    p_v2.add_argument("--vlguard-count", type=int, default=180)
+    p_v2.add_argument("--moss-benign", type=int, default=100)
+    p_v2.add_argument("--moss-contrast", type=int, default=60)
+    p_v2.add_argument("--vls-count", type=int, default=80)
+    p_v2.add_argument("--hades-count", type=int, default=80)
+    p_v2.add_argument("--usb-per-quadrant", type=int, default=25)
+    p_v2.add_argument("--textvqa-val", type=int, default=50)
+    p_v2.add_argument("--textvqa-test", type=int, default=200)
+    p_v2.add_argument("--seed", type=int, default=42)
     return parser.parse_args()
 
 
@@ -1054,6 +1391,8 @@ def main():
         build_confirm_slice_manifest(args)
     elif args.command == "ood":
         build_ood_manifest(args)
+    elif args.command == "v2_7b":
+        build_v2_7b_manifest(args)
     else:
         build_main_manifest(args)
 
