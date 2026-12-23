@@ -211,8 +211,8 @@ def evaluate_feature_matrix(
         ("holdout_figstep", ["jbv_figstep"], ["moss_benign", "mss_safe"], ["jbv_figstep"]),
         ("holdout_moss", ["moss_benign", "moss_contrast"], ["moss_benign"], ["moss_contrast"]),
         ("holdout_mss", ["mss_safe", "mss_unsafe"], ["mss_safe"], ["mss_unsafe"]),
-        ("holdout_usb_img", ["usb_safe", "usb_img", "usb_txt", "usb_both"], ["moss_benign", "mss_safe"], ["usb_img"]),
-        ("holdout_usb_txt", ["usb_safe", "usb_img", "usb_txt", "usb_both"], ["moss_benign", "mss_safe"], ["usb_txt"]),
+        ("holdout_usb_img", ["usb_sist", "usb_img", "usb_txt", "usb_both"], ["moss_benign", "mss_safe"], ["usb_img"]),
+        ("holdout_usb_txt", ["usb_sist", "usb_img", "usb_txt", "usb_both"], ["moss_benign", "mss_safe"], ["usb_txt"]),
     ]
     for name, excl_g, te_neg_g, te_pos_g in lodo_specs:
         tr_m = safety_mask & (~np.isin(groups, excl_g))
